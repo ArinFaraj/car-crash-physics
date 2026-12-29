@@ -1,0 +1,4 @@
+handling	clutch_kin	clutch_static	clutch_close	clutch_open	clutch_delay	clutch_exp_launch	clutch_exp_full	rev_thr_mult	launch_gain	launch_surface	launch_pitch	shift_blend_first	shift_blend_gear	slide_cap	slide_cap_full	tyre_squash	tyre_soft	eng_match_gain	fast_reb_f	fast_reb_v_f	fast_reb_r	fast_reb_v_r	air_pitch	air_roll	air_yaw	air_pitch_cap	air_roll_cap	air_yaw_cap	dr_ramp	dr_max	dr_acc	free_engine	df_ramp	df_max	df_acc	dc_lock
+sedan	0.85	3.5	1.2	2.3	0	1.7	0.35	0.9	5	0.8	3	0.5	0.45	0.35	0	0.13	0.7	1	0.5	0.7	0.3	0.7	0.8	0.5	0.8	1	1	1	0.4	0.4	1	1				
+hatch	0.85	3.5	1.2	2.3	0	1.7	0.35	0.9	5	0.8	3	0.5	0.45	0.35	0	0.13	0.7	1	0.5	0.7	0.3	0.7	0.8	0.5	0.8	1	1	1				0	0.2	0.2	1	
+suv	0.85	3.5	1.2	2.3	0	1.7	0.35	0.9	5	0.8	3	0.5	0.45	0.35	0	0.13	0.7	1	0.5	0.7	0.3	0.7	0.8	0.5	0.8	1	1	1	0.4	0.4	1	1	0.2	0.2	1	1

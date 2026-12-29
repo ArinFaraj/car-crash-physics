@@ -1,0 +1,4 @@
+model	rim_ratio	front_tyre_radius_m	rear_tyre_radius_m	front_width_mm	rear_width_mm
+sedan	0.68	0.33	0.33	220.0	220.0
+hatch	0.68	0.31	0.31	190.0	190.0
+suv	0.68	0.38	0.38	260.0	260.0

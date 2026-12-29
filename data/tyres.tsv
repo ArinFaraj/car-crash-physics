@@ -1,0 +1,3 @@
+key	road_peak_angle	road_limit_angle	road_side_mult	road_peak_ratio	road_limit_ratio	road_long_mult	road_peak_grip	road_slide_grip	off_peak_angle	off_limit_angle	off_side_mult	off_peak_ratio	off_limit_ratio	off_long_mult	off_peak_grip	off_slide_grip	road_grip_loss	road_rolling_drag	road_wet_loss	off_grip_loss	load_sensitivity	load_stability	load_shape_scale	damage_shape_scale	damage_grip_scale	puncture_loss	burst_loss	speed_stiffness	speed_stiffness_cap
+road	7	65	1	0.25	1.6	1	1.5	1.35	9	45	1	0.4	1	1	1.1	1.1	0.2	0.2	0.25	0.7	0.1	0.15	0	1	1	0.3	0.5	0	5
+default	7	65	1	0.25	1.6	1	1.5	1.35	9	45	1	0.4	1	1	1.1	1.1	0.2	0.2	0.25	0.7	0.1	0.15	0	1	1	0.3	0.5	0	5

@@ -1,0 +1,17 @@
+vehicle	window	cols	rows	pane_mass
+sedan	windscreen	13	7	9.0
+sedan	windscreen_r	13	7	7.0
+sedan	window_lf	7	5	3.0
+sedan	window_lr	7	5	3.0
+sedan	window_rf	7	5	3.0
+sedan	window_rr	7	5	3.0
+hatch	windscreen	13	7	9.0
+hatch	windscreen_r	13	7	7.0
+hatch	window_lf	7	5	3.0
+hatch	window_rf	7	5	3.0
+suv	windscreen	13	7	9.0
+suv	windscreen_r	13	7	7.0
+suv	window_lf	7	5	3.0
+suv	window_lr	7	5	3.0
+suv	window_rf	7	5	3.0
+suv	window_rr	7	5	3.0

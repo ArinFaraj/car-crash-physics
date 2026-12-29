@@ -1,0 +1,4 @@
+model	lf_x	lf_y	lf_z	rf_x	rf_y	rf_z	lr_x	lr_y	lr_z	rr_x	rr_y	rr_z	wheel_radius_front_m	wheel_radius_rear_m	wheel_bound_width_front_m	wheel_bound_width_rear_m	ground_z_m	chassis_box_min_x	chassis_box_min_y	chassis_box_min_z	chassis_box_max_x	chassis_box_max_y	chassis_box_max_z	chassis_box_centre_z	perf_mass_kg
+sedan	-0.78	1.4	-0.28	0.78	1.4	-0.28	-0.78	-1.4	-0.28	0.78	-1.4	-0.28	0.33	0.33	0.22	0.22	-0.61	-0.93	-2.4	-0.44	0.93	2.4	0.84	0.2	1500.0
+hatch	-0.735	1.25	-0.28	0.735	1.25	-0.28	-0.735	-1.25	-0.28	0.735	-1.25	-0.28	0.31	0.31	0.19	0.19	-0.59	-0.87	-1.975	-0.43	0.87	1.975	0.87	0.22	1150.0
+suv	-0.81	1.45	-0.28	0.81	1.45	-0.28	-0.81	-1.45	-0.28	0.81	-1.45	-0.28	0.38	0.38	0.26	0.26	-0.66	-0.98	-2.45	-0.43	0.98	2.45	1.14	0.355	2150.0

@@ -1,0 +1,11 @@
+name: car_crash_physics
+description: Car driving physics and soft body crash damage in plain Dart, with a browser demo.
+publish_to: none
+version: 0.1.0
+
+environment:
+  sdk: ^3.5.0
+
+dev_dependencies:
+  lints: ^5.0.0
+  test: ^1.25.0

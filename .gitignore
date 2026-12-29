@@ -1,0 +1,6 @@
+.dart_tool/
+build/
+web/sim.js*
+web/data.js
+web/damage_data.js
+local/

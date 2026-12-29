@@ -1,0 +1,4 @@
+model	cls	handling	tyre_front	tyre_rear
+sedan	sedan	sedan	road	road
+hatch	compact	hatch	road	road
+suv	suv	suv	road	road
