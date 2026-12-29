@@ -52,7 +52,7 @@ double _length(SkinMesh m, Float64List x) {
 void main() {
   test('whole metal stays where it was', () {
     final mesh = _sheet(), skin = Skin(mesh, _cell, _box, const []);
-    expect(skin.update(_box, const [], step), isFalse);
+    expect(skin.update(_box, const []), isFalse);
     for (var i = 0; i < mesh.count; i++) {
       final row = skin.table.sublist(i * 16, i * 16 + 12);
       expect(row, [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0].map((v) => near(v, 1e-5)).toList());
@@ -62,7 +62,7 @@ void main() {
   test('squeezed metal folds and keeps most of its length', () {
     final mesh = _sheet(), skin = Skin(mesh, _cell, _box, const []);
     for (var i = 1; i <= 20; i++) {
-      skin.update(_squeezed(0.3 * i / 20), const [], step);
+      skin.update(_squeezed(0.3 * i / 20), const []);
     }
     final flat = Float64List.fromList([for (var i = 0; i < skin.x.length; i++) mesh.rest[i] * (i % 3 == 0 ? 0.7 : 1)]);
     final whole = _length(mesh, mesh.rest), pressed = whole - _length(mesh, flat), lost = whole - _length(mesh, skin.x);
@@ -76,7 +76,7 @@ void main() {
     final mesh = _sheet(), skin = Skin(mesh, _cell, _box, const []);
     const post = SkinBlock([1, 0, 0, 0, 1, 0, 0, 0, 1], [0.5, 0.5, 0.4], [0.15, 0.15, 0.14], round: true);
     for (var i = 1; i <= 20; i++) {
-      skin.update(_squeezed(0.2 * i / 20), const [post], step);
+      skin.update(_squeezed(0.2 * i / 20), const [post]);
     }
     for (var i = 0; i < mesh.count; i++) {
       final x = skin.x[i * 3] - 0.5, y = skin.x[i * 3 + 1] - 0.5, z = skin.x[i * 3 + 2] - 0.4;
@@ -100,7 +100,7 @@ void main() {
     lot.start(car.car, 'wall', 100);
     for (var i = 0; i < 1.5 / step; i++) {
       car.step(step);
-      car.moveSkin(step);
+      car.moveSkin();
     }
     final skin = car.skin!;
     expect(skin.table.every((v) => v.isFinite), isTrue);

@@ -76,6 +76,12 @@ class QuadSheet implements Constraint {
   @override
   void adopt(Float64List x) => r.fillRange(0, 6, 0);
 
+  void keep(Float64List x) {
+    for (var i = 0; i < 6; i++) {
+      r[i] = strain(x, i);
+    }
+  }
+
   @override
   double plasticStrain() => [for (final v in r) v.abs()].reduce((a, b) => a + b) / 6;
 }
@@ -361,22 +367,25 @@ class SheetPin implements Tie {
   }
 }
 
-// The body under a part holds it up, so a bent part folds away from the body and not into it.
+// The body under a part holds it up, so a bent part folds away from the body and not into it. A part that ended up deep
+// in the body is let out slowly, or the push out would bend it long after the hit.
 class SheetBed implements Tie {
-  static const _sink = 0.004;
+  static const _sink = 0.004, _ease = 0.002;
   final Float64List _normal, _held;
   final void Function(Float64List body, Float64List out) _place;
   late Float64List _from, _to;
-  final Float64List _a, _b;
+  final Float64List _a, _b, _start;
 
   SheetBed(this._normal, this._place)
       : _held = Float64List(_normal.length),
         _a = Float64List(_normal.length),
-        _b = Float64List(_normal.length);
+        _b = Float64List(_normal.length),
+        _start = Float64List(_normal.length);
 
-  void follow(Float64List from, Float64List to) {
+  void follow(Float64List from, Float64List to, Float64List x) {
     _from = from;
     _to = to;
+    _start.setAll(0, x);
     _place(_from, _a);
     _place(_to, _b);
   }
@@ -385,6 +394,14 @@ class SheetBed implements Tie {
   void aim(double t) {
     for (var i = 0; i < _held.length; i++) {
       _held[i] = _a[i] + t * (_b[i] - _a[i]);
+    }
+    for (var i = 0; i < _held.length; i += 3) {
+      final n = _normal, x = _start;
+      final deep = (_a[i] - x[i]) * n[i] + (_a[i + 1] - x[i + 1]) * n[i + 1] + (_a[i + 2] - x[i + 2]) * n[i + 2];
+      if (deep <= _sink + _ease) continue;
+      for (var q = 0; q < 3; q++) {
+        _held[i + q] -= (deep - _sink - _ease) * n[i + q];
+      }
     }
   }
 
@@ -433,6 +450,9 @@ enum PanelState { fixed, soft, gone }
 // A bonnet, wing or bumper: its own thin lattice on pins. It moves with the body until it is bent.
 class Panel {
   static const _flipLimit = 4, _hinge = 20000.0;
+
+  // Steel springs back from anything that bends it slower than this (m/s).
+  static const _givesWay = 1.5;
 
   final String name;
   final double mass, wearRate, wearSpeed, _diagonal;
@@ -668,8 +688,16 @@ class Panel {
     state = PanelState.soft;
   }
 
-  // One part step with the body going from [from] to [to]. Speeds are in the frame of the nodes.
-  void step(double dt, double speed, Iterable<Obstacle> near, Float64List from, Float64List to) {
+  // One part step with the body going from [from] to [to]. Speeds are in the frame of the nodes. While the body is still
+  // [folding] the part folds with it, after that it keeps the shape it has.
+  void step(double dt, double speed, Iterable<Obstacle> near, Float64List from, Float64List to,
+      {required bool folding}) {
+    if (soft.isSet && folding) {
+      for (final c in soft.constraints) {
+        c is QuadSheet ? c.keep(soft.x) : c.adopt(soft.x);
+      }
+    }
+    soft.isSet = !folding;
     soft.obstacles
       ..clear()
       ..addAll(near);
@@ -680,10 +708,37 @@ class Panel {
       soft.ties.remove(bed);
       bed = null;
     }
-    bed?.follow(from, to);
+    bed?.follow(from, to, soft.x);
     soft.strike(vel);
+    _shape.setAll(0, soft.x);
     soft.glide(vel, dt, speed);
+    _stiffen(dt);
     if (held == 0) state = PanelState.gone;
+  }
+
+  late final Float64List _shape = Float64List(soft.x.length);
+  late final List<double> _even = List.filled(soft.x.length ~/ 3, 1);
+
+  // The part moves as one stiff piece. Only what bends it faster than the metal gives way changes its shape.
+  void _stiffen(double dt) {
+    final x = soft.x, fit = fitToRest(_shape, x, _even), m = soft.motion(vel);
+    final c = m.centre, u = m.velocity, w = m.spin;
+    fit.apply(_shape);
+    var most = 0.0;
+    for (var i = 0; i < x.length; i += 3) {
+      final a = x[i] - _shape[i], b = x[i + 1] - _shape[i + 1], d = x[i + 2] - _shape[i + 2];
+      most = math.max(most, a * a + b * b + d * d);
+    }
+    most = math.sqrt(most);
+    final keep = soft.isSet || most <= _givesWay * dt ? 0.0 : 1 - _givesWay * dt / most;
+    for (var i = 0; i < x.length; i += 3) {
+      final a = x[i] - c[0], b = x[i + 1] - c[1], d = x[i + 2] - c[2];
+      final whole = [u[0] + w[1] * d - w[2] * b, u[1] + w[2] * a - w[0] * d, u[2] + w[0] * b - w[1] * a];
+      for (var q = 0; q < 3; q++) {
+        vel[i + q] = whole[q] + keep * (vel[i + q] - whole[q]);
+        x[i + q] = _shape[i + q] + keep * (x[i + q] - _shape[i + q]);
+      }
+    }
   }
 
   // Once a pin is gone, the others wear while the part moves against the body.

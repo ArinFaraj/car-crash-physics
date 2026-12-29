@@ -3,6 +3,7 @@ import {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js';
 import {MeshoptDecoder} from 'three/addons/libs/meshopt_decoder.module.js';
 import {SCAR_PARS} from './scars.js';
 import {engineBay} from './engine.js';
+import {BrokenGlass} from './glass.js';
 
 const V = THREE.Vector3;
 
@@ -98,8 +99,7 @@ varying float vDent, vTurn, vTorn;
 varying vec3 vRest, vRestN;
 flat varying ivec2 vWhat;
 uniform sampler2D foldTex;
-uniform float paneState[${WINDOWS.length + 1}], tornOpen;
-uniform vec4 webAt;
+uniform float paneState[${WINDOWS.length + 1}];
 uniform float lampLight[${LAMPS}];
 float gCrease;
 ${SCAR_PARS}
@@ -121,38 +121,12 @@ vec3 crumple(vec3 n, vec3 eye){
   return normalize(abs(det)*n - sign(det)*(hx*r1 + hy*r2));
 }`;
 
-const PANE_PARS = `
-vec2 cellSeed(vec2 p){ return fract(sin(vec2(dot(p, vec2(127.1, 311.7)), dot(p, vec2(269.5, 183.3))))*43758.5453); }
-// How near the closest crack is. Cells repeat after wrap across, one of them covers w of a pixel.
-float cracks(vec2 p, float thin, float w, float wrap){
-  vec2 i = floor(p), f = fract(p); float near = 9.0; vec2 at;
-  #define SEED(g) cellSeed(vec2(mod(i.x + g.x, wrap), i.y + g.y))
-  for (int y = -1; y <= 1; y++) for (int x = -1; x <= 1; x++){ vec2 g = vec2(x, y), r = g + SEED(g) - f; float d = dot(r, r); if (d < near){ near = d; at = r; } }
-  float edge = 9.0;
-  for (int y = -2; y <= 2; y++) for (int x = -2; x <= 2; x++){ vec2 g = vec2(x, y), r = g + SEED(g) - f; if (dot(r - at, r - at) > 1e-5) edge = min(edge, dot(0.5*(at + r), normalize(r - at))); }
-  return 1.0 - smoothstep(thin, thin + w, edge);
-}
-float gCracks = 0.0;`;
 const PANE_START = `#include <map_fragment>
 int pane = vWhat.x, lamp = vWhat.y;
 vec3 tint = vec3(0.010, 0.013, 0.012); float veil = 0.42;
 if (pane > 0){
-  bool held = pane == 1 && paneState[pane] > 1.5; if (paneState[pane] > 1.5 && !held) discard;
+  if (paneState[pane] > 0.5) discard;
   veil = pane == 1 ? 0.30 : 0.55;
-  if (paneState[pane] > 0.5){
-    vec2 g = abs(vRestN.x) > 0.7 ? vRest.zy : vRest.xy*vec2(1.0, 1.7);
-    // Laminated glass gets a web of long rays and rings around each blow, and the film holds it together. The others crumble.
-    float web = 0.0, frost = 0.0, away, pixel = fwidth(g.x) + fwidth(g.y); vec2 coarse = g*9.0, fine = g*23.0 + 4.0, d = g - vec2(0.0, 0.8);
-    if (pane == 1){
-      d = g - webAt.xy; vec2 e = g - webAt.zw; if (held && dot(e, e) < dot(d, d)) d = e;
-      float turn = atan(d.y, d.x), wild = 0.35*sin(turn*3.0) + 0.2*sin(turn*7.0 + 1.3); away = length(d) + 1e-3;
-      coarse = vec2(turn*3.5014, (log(away) + 0.15*wild)*2.6 + 9.0); fine = coarse*vec2(2.0, 2.4) + 3.0; pixel *= 3.0/away;
-      float reach = held ? 1.15 + 0.3*wild : 0.38 + 0.15*wild, fade = smoothstep(reach, reach*0.55, away);
-      if (held && length(g - webAt.xy)*(1.0 + 0.3*sin(turn*9.0) + 0.2*sin(turn*5.0)) < tornOpen) discard;
-      web = max(0.75*fade*cracks(coarse, 0.0, pixel*0.42, 22.0), 0.8*smoothstep(0.30, 0.10, away)*cracks(fine, 0.0, pixel*1.1, 44.0)); frost = smoothstep(held ? 0.26 : 0.12, 0.0, away)*0.4 + (held ? 0.07*fade : 0.0);
-    } else { away = length(d); web = max(cracks(coarse, 0.012, pixel*6.3, 1e4), cracks(fine, 0.03, pixel*16.0, 1e4)*smoothstep(0.75, 0.15, away)); frost = 0.12*smoothstep(0.7, 0.1, away); }
-    gCracks = web; veil = mix(veil, 0.92, web*0.75); tint = mix(tint, vec3(0.62, 0.66, 0.66), max(web, frost)); veil = max(veil, 0.95*frost) + 0.3*frost;
-  }
 } else if (lamp > 0){
   if (lampLight[lamp] < 0.0) discard;
   tint = lamp > 2 ? vec3(0.30, 0.004, 0.006) : vec3(0.35); veil = lamp > 2 ? 0.55 : 0.04;
@@ -165,6 +139,7 @@ gl_FragColor = vec4(totalDiffuse*veil + shine, clamp(veil + rim*(1.0 - veil), 0.
 
 // Paint wears down to primer and metal, plastic only gets pale.
 const WORN = `#include <color_fragment>
+if (vWhat.x == 2 && paneState[2] > 0.5) discard;
 vec4 scar = scarAt();
 if (vTorn > 0.5){ vec3 t = vRest*2.2; if (vTorn > 0.72 + 0.3*(texture2D(foldTex, t.xy + t.z*0.7).z - 0.5)) discard; }
 diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb*0.72 + vec3(0.08, 0.072, 0.064), scar.g*0.8);
@@ -179,7 +154,7 @@ function bent(source, uniforms, kind){
     Object.assign(s.uniforms, uniforms);
     s.vertexShader = s.vertexShader.replace('#include <common>', VERT_PARS).replace('#include <beginnormal_vertex>', VERT_NORMAL).replace('#include <begin_vertex>', PLACE);
     if (kind === 'paint') s.vertexShader = s.vertexShader.replace('#include <project_vertex>', LIFT);
-    let f = s.fragmentShader.replace('#include <common>', FRAG_PARS + (kind === 'glass' ? PANE_PARS : ''));
+    let f = s.fragmentShader.replace('#include <common>', FRAG_PARS);
     f = f.replace('#include <normal_fragment_maps>', '#include <normal_fragment_maps>\nnormal = crumple(normal, -vViewPosition);')
       .replace('#include <clearcoat_normal_fragment_begin>', '#ifdef USE_CLEARCOAT\n  vec3 clearcoatNormal = crumple(nonPerturbedNormal, -vViewPosition);\n#endif')
       .replace('#include <aomap_fragment>', '#include <aomap_fragment>\nreflectedLight.indirectDiffuse *= gCrease; reflectedLight.indirectSpecular *= mix(1.0, gCrease, 0.6);');
@@ -276,7 +251,7 @@ export async function loadCar(url, cage, spec){
   const {scene, parser} = await loader.loadAsync(url); scene.updateMatrixWorld(true);
   const ends = spec.wheels.map(w => w[1]), middle = (Math.max(...ends) + Math.min(...ends))/2;
   const seat = new THREE.Matrix4().makeRotationY(Math.PI).setPosition(0, cage.groundZ, -middle), binder = new Binder(cage.rest, cage.cells);
-  const pieces = [], groups = new Map(), wheels = {}, pivots = {}, panes = {}, skin = [], p = new V(), n = new V(), boxes = {};
+  const pieces = [], groups = new Map(), wheels = {}, pivots = {}, skin = [], p = new V(), n = new V(), boxes = {};
   const known = n => n in NODES || PARTS.includes(n) || WINDOWS.includes(n) || /^(wheel|caliper)_F[LR]$/.test(n) || n === 'steering_wheel';
   const nodeOf = o => { for (; o; o = o.parent){ const name = parser.json.nodes[parser.associations.get(o)?.nodes]?.name; if (name && known(name)) return {name, matrixWorld: o.matrixWorld}; } };
   const meshes = []; scene.traverse(o => { if (o.isMesh) meshes.push([o, nodeOf(o)]); });
@@ -306,7 +281,6 @@ export async function loadCar(url, cage, spec){
       piece.bind.set(binder.find(x, -z, y).slice(0, 4), i*4); piece.ids.set([k, pane, lamp === 3 && x > 0 ? 4 : lamp, 0], i*4);
     }
     if (!groups.has(material)) groups.set(material, []); groups.get(material).push(piece);
-    if (pane && material.name.startsWith('glass')) (panes[pane] ||= []).push(piece);
     if (material.name === 'paint') skin.push(...sample(piece, 150, true));
   }
   for (const {material, geometry: g, stiff} of engineBay({middle: cage.engine[0], half: cage.engine[1], lid: lidOf(pieces), wide: spec.box[0]/2, front: -Math.max(...cage.rest.filter((_, i) => i % 3 === 1)) + 0.05, axle: -Math.max(...ends)})){
@@ -315,11 +289,12 @@ export async function loadCar(url, cage, spec){
     for (let i = 0; i < piece.count; i++){ const [x, y, z] = piece.position.subarray(i*3, i*3 + 3); piece.bind.set(stiff ? [0, 0, 0, 0] : binder.find(x, -z, y).slice(0, 4), i*4); piece.ids.set([PARTS.indexOf(stiff ? 'engine' : 'body'), 0, 0, stiff ? 1 : 0], i*4); }
     if (!groups.has(material)) groups.set(material, []); groups.get(material).push(piece); pieces.push(piece);
   }
+  glaze(spec.model, pieces);
   clad(spec.model, pieces);
   for (const q of skin){ const {piece: p, vertex: v} = q; q.metal = [...p.metalAt.subarray(v*4, v*4 + 4)].map((at, k) => [at*16, p.metalW[v*4 + k]]).filter(m => m[1] > 0); delete q.piece; }
   const parts = [...groups].map(([material, list]) => ({material, geometry: join(list)}));
   const lenses = {}; for (const {material, geometry} of parts) if (/^glass_(head|tail)light/.test(material.name)) for (let l = 1; l < LAMPS; l++) (lenses[l] ||= []).push(...sampleWhere(geometry, l));
-  return {parts, wheels, pivots, skin, wheelAt: boxes.steering_wheel?.getCenter(new V()).applyMatrix4(seat), panes: Object.fromEntries(Object.entries(panes).map(([k, l]) => [k, paneOf(l)])), lenses, middle};
+  return {parts, wheels, pivots, skin, tailgate, wheelAt: boxes.steering_wheel?.getCenter(new V()).applyMatrix4(seat), lenses, middle};
 }
 
 // The lining behind a pinned part can reach under its neighbour. Each triangle goes with the paint it lies under.
@@ -348,6 +323,16 @@ function lidOf(pieces){
   for (const p of pieces) if (p.part === 'bonnet') for (let i = 0; i < p.count*3; i += 3){ const k = key(p.position[i], p.position[i + 2]); low.set(k, Math.min(low.get(k) ?? 9, p.position[i + 1])); }
   const near = [...low].map(([k, y]) => { const z = ((k % 1000) + 1500) % 1000 - 500; return [(k - z)/8000, z/8, y]; });
   return (x, z) => { let best = 9, y = 0.2; for (const n of near){ const d = (n[0] - x)**2 + (n[1] - z)**2 + 1e-3*n[2]; if (d < best){ best = d; y = n[2]; } } return y; };
+}
+
+// Tells the simulation what shape the windows have.
+function glaze(model, pieces){
+  WINDOWS.forEach((name, i) => {
+    const list = pieces.filter(p => p.pane === i + 1 && p.material.name.startsWith('glass')); if (!list.length) return;
+    const at = new Float32Array(list.reduce((a, p) => a + p.count*3, 0)), index = new Uint32Array(list.reduce((a, p) => a + p.index.length, 0)); let n = 0, k = 0;
+    for (const p of list){ for (const v of p.index) index[k++] = v + n/3; at.set(p.position, n); n += p.count*3; }
+    simGlaze(model, name, at, index);
+  });
 }
 
 // Covers the outside with sheet metal and ties what is near to it.
@@ -410,28 +395,19 @@ function sample(piece, perArea, outside){
   }
   return out;
 }
-function paneOf(list){
-  let area = 0; const face = new V(), e = new V(), f = new V(), points = [];
-  for (const l of list){
-    const at = i => new V(l.position[i*3], l.position[i*3 + 1], l.position[i*3 + 2]);
-    for (let t = 0; t < l.index.length; t += 3){ const A = at(l.index[t]); e.copy(at(l.index[t + 1])).sub(A); f.copy(at(l.index[t + 2])).sub(A); const c = e.clone().cross(f); area += c.length()/2; face.add(c); }
-    points.push(...sample(l, 160, false).map(s => s.bind));
-  }
-  return {points, area, normal: face.normalize()};
-}
 function sampleWhere(g, lamp){
   const {ids, bind} = g.attributes, all = []; for (let i = 0; i < ids.count; i++) if (ids.array[i*4 + 2] === lamp) all.push(i);
   return all.filter((_, i) => i % Math.max(1, Math.floor(all.length/7)) === 0).map(i => Array.from(bind.array.slice(i*4, i*4 + 4)));
 }
 
 export class CarView {
-  constructor(which, model, cage, folds, paint){
+  constructor(which, model, cage, folds, paint, scene){
     this.which = which; this.model = model; this.cage = cage;
     this.nodes = new Float32Array(cage.rest); this.table = new Float32Array(cage.cells.length*16*4);
     this.tex = new THREE.DataTexture(this.table, 16, cage.cells.length, THREE.RGBAFormat, THREE.FloatType);
     this.metal = new Float32Array(Math.ceil(simSkin(which).length/16/ROW)*ROW*16); this.metalTex = new THREE.DataTexture(this.metal, ROW*4, this.metal.length/ROW/16, THREE.RGBAFormat, THREE.FloatType);
     this.partM = PARTS.map(() => new THREE.Matrix4());
-    this.u = {cageTex: {value: this.tex}, metalTex: {value: this.metalTex}, partM: {value: this.partM}, foldTex: {value: folds}, scarTex: {value: null}, paneState: {value: new Float32Array(WINDOWS.length + 1)}, tornOpen: {value: 0}, webAt: {value: new THREE.Vector4()}, lampLight: {value: new Float32Array(LAMPS)}};
+    this.u = {cageTex: {value: this.tex}, metalTex: {value: this.metalTex}, partM: {value: this.partM}, foldTex: {value: folds}, scarTex: {value: null}, paneState: {value: new Float32Array(WINDOWS.length + 1)}, lampLight: {value: new Float32Array(LAMPS)}};
     this.root = new THREE.Group(); this.root.matrixAutoUpdate = false;
     this.materials = []; const shadow = shadowOf(this.u), glasses = [];
     for (const {material, geometry} of model.parts){
@@ -443,7 +419,7 @@ export class CarView {
       const m = bent(material.userData.pane || material, this.u, kind); if (kind === 'paint') this.coat = m; this.materials.push(m);
       const mesh = new THREE.Mesh(geometry, m); mesh.frustumCulled = false; mesh.castShadow = kind !== 'glass'; mesh.receiveShadow = true; mesh.customDepthMaterial = shadow; mesh.renderOrder = kind === 'glass' ? 5 : 0; this.root.add(mesh);
     }
-    this.setPaint(paint); this.hangBags();
+    this.setPaint(paint); this.hangBags(); this.panes = simPanes(which); this.glass = new BrokenGlass(scene, which, this.panes, this.root.matrix, name => this.partM[PARTS.indexOf(NODES[name] || (name === 'windscreen_r' && model.tailgate ? 'boot' : 'body'))]);
     this.wheels = [0, 1, 2, 3].map(() => { const w = {group: new THREE.Group(), spin: new THREE.Group(), still: new THREE.Group(), turned: 0}; w.group.matrixAutoUpdate = w.spin.matrixAutoUpdate = false; w.group.add(w.spin, w.still); this.root.add(w.group); return w; });
   }
   // A cushion on the steering wheel and one on the dash. They open in 30 ms and go slack within seconds.
@@ -461,9 +437,9 @@ export class CarView {
     for (const b of this.bags){ b.mesh.visible = true; b.mesh.position.copy(b.at).add(this.shiftAt(b.at)); b.mesh.position.y -= 0.10*slack; b.mesh.scale.set(b.size.x*full*(1 - 0.12*slack), b.size.y*full*(1 - 0.35*slack), b.size.z*full*(1 - 0.55*slack)); }
   }
   setPaint([r, g, b, metal, rough]){ this.paint = [r, g, b]; if (!this.coat) return; this.coat.color.setRGB(r, g, b); this.coat.metalness = metal; this.coat.roughness = rough; }
-  dispose(){ this.root.removeFromParent(); this.tex.dispose(); this.metalTex.dispose(); this.lattice?.geometry.dispose(); for (const m of this.materials) m.dispose(); }
+  dispose(){ this.glass.dispose(); this.root.removeFromParent(); this.tex.dispose(); this.metalTex.dispose(); this.lattice?.geometry.dispose(); for (const m of this.materials) m.dispose(); }
   reset(){
-    this.revision = this.bent = -1; this.fresh = true; this.u.paneState.value.fill(0); this.broken = {}; this.fired = undefined; for (const b of this.bags) b.mesh.visible = false; const side = Math.random() < 0.5 ? -1 : 1, r = Math.random; this.u.webAt.value.set(side*(0.28 + 0.12*r()), 0.9 + 0.15*r(), -side*(0.2 + 0.25*r()), 0.75 + 0.2*r()); this.u.tornOpen.value = 0;
+    for (const p of this.glass.panes) this.glass.whole(p); this.revision = this.bent = -1; this.fresh = true; this.u.paneState.value.fill(0); this.broken = {}; this.fired = undefined; for (const b of this.bags) b.mesh.visible = false;
     for (const w of this.wheels) w.turned = Math.random()*6;
   }
   showLattice(on){
@@ -538,12 +514,7 @@ export class CarView {
     for (const [name, to] of [['wheel_F' + end, W.spin], ['caliper_F' + end, W.still]]) for (const [g, m] of this.model.wheels[name] || []){ const mesh = new THREE.Mesh(g, m); mesh.castShadow = mesh.receiveShadow = true; mesh.frustumCulled = false; to.add(mesh); }
   }
   breaks(w, moved){
-    WINDOWS.forEach((name, i) => {
-      const k = this.cage.windows.indexOf(name), s = k < 0 ? 'intact' : w.glass[k], now = s === 'destroyed' ? 2 : s === 'damaged' ? 1 : 0, pane = this.model.panes[i + 1], state = this.u.paneState.value;
-      if (now === 2 && state[i + 1] < 2 && pane && !this.fresh) this.onShatter?.({points: pane.points.map(b => this.toWorld(b)), area: pane.area, normal: pane.normal.clone().transformDirection(this.root.matrix)});
-      if (i === 0 && now === 2) this.u.tornOpen.value = Math.max(0, Math.min(0.32, (w.hitSpeed - 24)*0.012, w.dent - 0.9));
-      state[i + 1] = now;
-    });
+    this.panes.forEach((name, i) => { this.u.paneState.value[WINDOWS.indexOf(name) + 1] = w.panes[i][0] ? 1 : 0; }); this.glass.update(w.panes); if (w.falls.length) this.onFall?.(w.falls);
     if (moved) for (const [lamp, points] of Object.entries(this.model.lenses)) if (!this.broken[lamp] && points.some(b => this.squeezed(b) > 0.14)){ this.broken[lamp] = true; if (!this.fresh) this.onLens?.(+lamp, this.toWorld(points[0])); }
   }
   toWorld(b){ return new V(...this.place(b)).applyMatrix4(this.root.matrix); }

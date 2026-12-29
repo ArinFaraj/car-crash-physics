@@ -54,15 +54,29 @@ its neighbours, and the page blends four of them for each vertex of the model. V
 ## Parts
 
 - **Bonnet, wings and bumpers** are thin lattices of their own, held to the body by pins. A pin wears with each push and
-  breaks when it is used up. A part that lost all pins falls off in its bent shape.
+  breaks when it is used up. A part that lost all pins falls off in its bent shape. Steel does not flap: a part moves as
+  one stiff piece, and only a push that bends it fast enough changes its shape. Once the body stops folding the part sets
+  hard and keeps its dents, until something hits it again.
 - **Doors and lids** can lose their latch in a hit and then swing on their hinge. Air pushes a door shut and a bonnet
   open.
 - **Glass**: a pane cracks or breaks when its frame bends, when something hits it, and the windscreen also when the car
-  stops hard. One hit does not take every pane. In the demo the windscreen is laminated: it cracks into webs and stays
-  in its frame, and only a very hard hit opens a hole. The other panes crumble.
+  stops hard. One hit does not take every pane. The next section says how a broken pane comes apart.
 - **Mirrors, lights and plates** come off after one hard push, sooner if earlier hits loosened them. Lights and plates
   also drop when the metal around them is crushed.
 - **Airbags** (demo only) fire in a hard frontal hit.
 - **Wheels** collect damage, lean, wobble and come off. Tyres stay solid.
 
-`lib/src/damage/params.dart` holds the numbers behind all of this.
+`lib/src/damage/params.dart` holds the numbers behind most of this.
+
+## Broken glass
+
+Glass does not bend. A window stays flat until it breaks, then it is cut into flat, stiff pieces around the point that was
+hit.
+
+- **The windscreen** is laminated. Cracks run out from the hit as rays with short arcs between them, and most pieces stay
+  in place, held by the film. A hard blow opens a hole, and pieces also let go where the frame folds away from them.
+- **The other windows** are hardened glass. They break into small grains all over. Grains near the hit fall first, some
+  hang together in lumps, and a few stay on the rim.
+
+A piece lets go when its edge of the frame moved too far, or when no chain of pieces ties it to the frame any more. Then
+it falls, slides over the metal and comes to rest on the ground. Lumps of hardened glass burst when they land.

@@ -8,8 +8,10 @@ import '../drive/car.dart';
 import 'car_shape.dart';
 import 'crash.dart';
 import '../drive/data.dart';
+import 'glazing.dart';
 import 'loose_panel.dart';
 import 'loose_wheel.dart';
+import 'pane.dart';
 import 'small_part.dart';
 import 'solids.dart';
 import 'tyre_disc.dart';
@@ -275,7 +277,7 @@ class Wreck {
 
   double impulse = 0, peakImpulse = 0, lastHitSpeed = 0, peakHitSpeed = 0;
   V3 hitPoint = V3.zero, hitNormal = V3.zero;
-  int contactCount = 0, revision = 0;
+  int contactCount = 0, revision = 0, _bent = 0;
   bool _bending = false;
   double _sinceTouch = 0, _sinceKick = 0, _frame = 0;
   static const _inner = {'engine', 'roof'};
@@ -364,7 +366,23 @@ class Wreck {
       ]);
 
   /// Moves the sheet metal to where the crash has taken the lattice. Once per picture is enough.
-  bool moveSkin(double dt) => skin?.update(soft.x, _hardThings, dt) ?? false;
+  bool moveSkin() => skin?.update(soft.x, _hardThings) ?? false;
+
+  Glazing? glazing;
+
+  /// Puts glass in the windows. Glass that breaks falls out in pieces, see [moveGlass].
+  void glaze(List<Pane> panes) => glazing = Glazing([
+        for (final p in panes)
+          GlassPane(p, glass.windows.where((w) => w.name == p.window).firstOrNull, cage.rawCells, cage.rest)
+      ]);
+
+  void moveGlass(double dt) => glazing?.update(
+      soft.x,
+      _bent,
+      GlassScene(car.pos, car.com, car.vel, car.angVel, car.rot, solids, skin?.x, skin?.facing,
+          (V3(info.boxMin[0] * 0.72, -1.4, -0.05), V3(info.boxMax[0] * 0.72, 0.7, 0))),
+      peakHitSpeed,
+      dt);
 
   List<dmg.SkinBlock> get _hardThings {
     final turn = car.rot.conj;
@@ -871,6 +889,7 @@ class Wreck {
       _sway[i + 1] = s.y;
       _sway[i + 2] = s.z;
     }
+    _bent++;
     _settlePanels();
     _sinceTouch += dt;
     _sinceKick += dt;
@@ -912,17 +931,29 @@ class Wreck {
     }
   }
 
+  // Panels fold while the nodes of the body move this fast (m/s), or while a tyre presses this deep into them (m).
+  static const _folds = 0.5, _jam = 0.008;
+  double get _fastestSway {
+    var most = 0.0;
+    for (var i = 0; i < _sway.length; i += 3) {
+      most = math.max(most, _sway[i] * _sway[i] + _sway[i + 1] * _sway[i + 1] + _sway[i + 2] * _sway[i + 2]);
+    }
+    return math.sqrt(most);
+  }
+
   void _stepPanels(double dt, Float64List from, Float64List to) {
     final fall = _from.rot.unrotate(V3.uz * (-g * dt)).xyz, body = _from.rot.unrotate(car.vel);
     final near = [
       for (final s in {..._near, _ground}) _FixedSolid(s, _facing[s], this, params.v('contact.friction'), cut: false),
       for (final o in soft.obstacles.whereType<_CarObstacle>()) _PanelSide(o),
     ];
+    final folds = awake && _fastestSway > _folds;
     for (final p in _live) {
       for (var i = 0; i < p.vel.length; i++) {
         p.vel[i] += fall[i % 3];
       }
-      p.step(dt, car.vel.len, near.followedBy(_ownTyres(p)), from, to);
+      final tyres = _ownTyres(p).toList(), jammed = tyres.any((t) => _inTyre(p, p.soft.x, t) > _jam);
+      p.step(dt, car.vel.len, near.followedBy(tyres), from, to, folding: folds || jammed);
       final v = p.soft.motion(p.vel).velocity;
       final slip = V3(v[0], v[1], v[2]) - body;
       p.chafe(dt, slip.dot(slip));

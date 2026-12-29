@@ -160,15 +160,13 @@ export class Flecks {
     });
     for (const a of [this.at, this.how, this.ink, this.go]) a.needsUpdate = true; this.mesh.geometry.instanceCount = this.list.length;
   }
-  pane(points, normal, v, area){
-    const k = Math.min(1.6, Math.max(0.35, area/0.9)), at = () => points[Math.floor(Math.random()*points.length)].clone().add(ball(0.05));
-    const fly = s => v.clone().multiplyScalar(rnd(0.35, 0.95)).add(ball(s)).addScaledVector(normal, s*rnd(-0.1, 0.5));
-    const put = (n, f) => { for (let i = 0; i < n*k; i++) this.add(f()); };
-    put(300, () => { const s = rnd(0.006, 0.016); return {kind: SPECK, p: at(), v: fly(rnd(0.6, 4.5)), w: s, h: s, life: rnd(0.35, 1.1), g: rnd(4, 11), drag: rnd(0.8, 2), spin: rnd(-31, 31), c: [0.95, 1.12, 1.06]}; });
-    put(80, () => { const s = rnd(0.008, 0.022); return {kind: SPECK, p: at(), v: fly(rnd(0, 5)), w: s, h: s*rnd(0.4, 1), life: rnd(0.3, 0.8), g: rnd(6, 16), drag: rnd(0.7, 1), spin: rnd(-31, 31), c: [1.0, 1.1, 1.06]}; });
-    put(22, () => { const s = rnd(0.012, 0.028); return {kind: CUBE, p: at(), v: fly(rnd(0.6, 4)), w: s, h: s, life: rnd(0.8, 1.8), g: rnd(10, 12), drag: 0.6, spin: rnd(-9, 15), c: [0.864, 0.926, 0.97]}; });
-    put(26, () => ({kind: SHARD, p: at(), v: fly(rnd(0.3, 4)), w: rnd(0.008, 0.049), h: rnd(0.005, 0.019), life: rnd(1.0, 2.0), g: 10, spin: rnd(-24, 24), c: [0.859, 1.0, 0.91]}));
-    put(16, () => ({kind: SHARD, p: at(), v: fly(rnd(0, 1.05)), w: rnd(0.025, 0.067), h: rnd(0.004, 0.031), life: rnd(2, 3), g: rnd(18, 24), spin: rnd(-24, 24), c: [1, 1, 1]}));
+  // Dust and grains from a patch of glass that lets go.
+  crumbs(p, v, out, area){
+    const n = area*900, side = Math.sqrt(area)*0.5, count = Math.floor(n + Math.random());
+    for (let i = 0; i < count; i++){
+      const s = rnd(0.002, 0.007), grain = Math.random() < 0.3;
+      this.add({kind: grain ? CUBE : SPECK, p: p.clone().add(ball(side*Math.random())), v: v.clone().multiplyScalar(rnd(0.7, 1.05)).add(ball(rnd(0.1, 1.3))).addScaledVector(out, rnd(-0.4, 0.8)), w: grain ? s*1.6 : s, h: grain ? s*1.6 : s, life: rnd(0.4, 1.2), g: 9.8, drag: 0.6, spin: rnd(-31, 31), c: [0.9, 1.05, 1.0]});
+    }
   }
   bang(p, v, n){
     const fly = () => v.clone().multiplyScalar(rnd(0, 0.7)).add(ball(rnd(0.5, 4))).add(new V(0, rnd(0, 2.2), 0)), at = () => p.clone().add(new V(half()*0.6, half()*0.35, half()*0.6));

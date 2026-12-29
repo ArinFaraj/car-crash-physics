@@ -250,6 +250,9 @@ class GlassWindow {
   bool smashAll = false;
   bool cracked = false;
   List<double>? centre;
+
+  /// Where something last hit it, in the frame of the car.
+  List<double>? struck;
   double radius = 0;
   double? brokeAt;
   double peakStrain = 0;
@@ -299,6 +302,7 @@ class GlassSystem {
 
   void hit(GlassWindow w, GlassHit h, double t) {
     final strength = h.strength;
+    w.struck = h.position ?? w.struck;
     if (h.position == null) {
       w.smashAll = true;
     } else if (w.smashAll) {

@@ -1,6 +1,7 @@
 import 'dart:math' as math;
 import 'dart:typed_data';
 
+import 'analysis.dart';
 import 'mount.dart';
 import 'panel.dart';
 
@@ -432,16 +433,17 @@ class Skin {
   final Float64List _cellWeights;
   final List<_SheetTie> _sheets;
   Uint32List _points = Uint32List(0);
-  final Float64List _body;
   int _settle = 0;
   int revision = 0;
+
+  /// Which way is out at each point of [x].
+  Float64List get facing => _normal;
 
   /// Links between neighbours that broke.
   int torn = 0;
 
   Skin(this.mesh, List<List<int>> cells, Float64List cage, List<(Panel, int)> panels)
-      : _body = Float64List.fromList(cage),
-        x = Float64List.fromList(mesh.rest),
+      : x = Float64List.fromList(mesh.rest),
         _goal = Float64List.fromList(mesh.rest),
         _next = Float64List.fromList(mesh.rest),
         _from = Float64List.fromList(mesh.rest),
@@ -492,9 +494,10 @@ class Skin {
   }
 
   /// Follows the lattice nodes [body]. Returns whether anything moved.
-  bool update(Float64List body, List<SkinBlock> blocks, double dt) {
+  bool update(Float64List body, List<SkinBlock> blocks) {
+    var swung = false;
     for (final s in _sheets) {
-      s.age(dt);
+      if (s.carry(x, _goal, _normal, _sides)) swung = true;
     }
     _aim(body);
     var most = 0.0;
@@ -503,21 +506,19 @@ class Skin {
       if (d > most) most = d;
     }
     if (most < _still) {
-      if (_settle == 0) return false;
+      if (_settle == 0) {
+        if (swung) {
+          _frames();
+          revision++;
+        }
+        return swung;
+      }
       _settle--;
     } else {
       _settle = 4;
     }
-    // Parts that only swing keep their shape, one pass turns their folds along.
-    var bends = false;
-    for (var i = 0; i < body.length; i++) {
-      if ((body[i] - _body[i]).abs() < _still) continue;
-      bends = true;
-      _body.setAll(0, body);
-      break;
-    }
     _wake();
-    final steps = (most / _step).ceil().clamp(1, 4), passes = bends ? math.min(_passes, _budget ~/ steps) : 1;
+    final steps = (most / _step).ceil().clamp(1, 4), passes = math.min(_passes, _budget ~/ steps);
     _from.setAll(0, _goal);
     for (var s = 1; s <= steps; s++) {
       final t = s / steps;
@@ -761,7 +762,10 @@ class _SheetTie {
   final Int32List _nodes;
   final Float64List _weights, _off, _up;
   final List<List<int>> _quads;
-  double _since = -1;
+  final Float64List _was;
+  bool _hangs = false;
+  RigidFit? _turned;
+  late final Float64List _loosed = Float64List(_was.length);
 
   factory _SheetTie(Panel panel, int part, SkinMesh mesh) {
     final points = [
@@ -780,10 +784,11 @@ class _SheetTie {
       }
       return (nodes, weights);
     }();
-    return _SheetTie._(panel, points, nodes, weights, Float64List(points.length * 3), up, quads);
+    return _SheetTie._(
+        panel, points, nodes, weights, Float64List(points.length * 3), up, quads, Float64List.fromList(panel.soft.x));
   }
 
-  _SheetTie._(this.panel, this.points, this._nodes, this._weights, this._off, this._up, this._quads);
+  _SheetTie._(this.panel, this.points, this._nodes, this._weights, this._off, this._up, this._quads, this._was);
 
   static void _normals(Float64List x, List<List<int>> quads, Float64List out) {
     out.fillRange(0, out.length, 0);
@@ -854,18 +859,47 @@ class _SheetTie {
     return best!;
   }
 
-  bool get hangs => _since >= 0;
+  bool get hangs => _hangs;
 
-  void age(double dt) {
-    if (_since >= 0) _since += dt;
+  late final List<double> _even = List.filled(_was.length ~/ 3, 1);
+
+  /// Takes the metal along with the part as one stiff piece. What is left after that is real bending.
+  bool carry(Float64List x, Float64List goal, Float64List normal, Float64List sides) {
+    if (!_hangs) return false;
+    var moved = 0.0;
+    for (var i = 0; i < _was.length; i++) {
+      moved = math.max(moved, (panel.soft.x[i] - _was[i]).abs());
+    }
+    if (moved < 1e-5) return false;
+    final fit = fitToRest(_was, panel.soft.x, _even), r = fit.rot;
+    _was.setAll(0, panel.soft.x);
+    _turned = fitToRest(_loosed, panel.soft.x, _even);
+    void turn(Float64List v, int o) {
+      final a = v[o], b = v[o + 1], c = v[o + 2];
+      for (var q = 0; q < 3; q++) {
+        v[o + q] = r[q][0] * a + r[q][1] * b + r[q][2] * c;
+      }
+    }
+
+    for (final i in points) {
+      fit.move(x, i * 3);
+      fit.move(goal, i * 3);
+      turn(normal, i * 3);
+      turn(sides, i * 6);
+      turn(sides, i * 6 + 3);
+    }
+    return true;
   }
 
   void aim(Float64List out) {
     if (panel.state == PanelState.fixed) return;
-    final first = _since < 0, x = panel.soft.x;
-    if (first) _since = 0;
+    final first = !_hangs, x = panel.soft.x, r = _turned?.rot;
+    _hangs = true;
+    if (first) {
+      _was.setAll(0, x);
+      _loosed.setAll(0, x);
+    }
     _normals(x, _quads, _up);
-    final late = math.max(0.0, 1 - _since / 0.3);
     for (var k = 0; k < points.length; k++) {
       var a = 0.0, b = 0.0, c = 0.0;
       final h = _weights[k * 5 + 4], o = points[k] * 3, p = k * 3;
@@ -880,9 +914,10 @@ class _SheetTie {
         _off[p + 1] = out[o + 1] - b;
         _off[p + 2] = out[o + 2] - c;
       }
-      out[o] = a + late * _off[p];
-      out[o + 1] = b + late * _off[p + 1];
-      out[o + 2] = c + late * _off[p + 2];
+      final u = _off[p], v = _off[p + 1], w = _off[p + 2];
+      out[o] = a + (r == null ? u : r[0][0] * u + r[0][1] * v + r[0][2] * w);
+      out[o + 1] = b + (r == null ? v : r[1][0] * u + r[1][1] * v + r[1][2] * w);
+      out[o + 2] = c + (r == null ? w : r[2][0] * u + r[2][1] * v + r[2][2] * w);
     }
   }
 }

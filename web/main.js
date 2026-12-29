@@ -95,7 +95,7 @@ async function pick(name){
   const cage = JSON.parse(simCage(0)), spec = JSON.parse(simSpec(0)); if (!cars[name]) cars[name] = loadCar(`cars/${name}.glb`, cage, spec);
   const loaded = await cars[name]; if (model !== name) return;
   for (const c of [mine, other]) c?.dispose(); for (const s of scars) s.dispose();
-  simSelect(name); mine = new CarView(0, loaded, JSON.parse(simCage(0)), folds, PAINTS[paint]); other = new CarView(1, loaded, JSON.parse(simCage(1)), folds, PAINTS[paint === 'silver' ? 'white' : 'silver']);
+  simSelect(name); mine = new CarView(0, loaded, JSON.parse(simCage(0)), folds, PAINTS[paint], scene); other = new CarView(1, loaded, JSON.parse(simCage(1)), folds, PAINTS[paint === 'silver' ? 'white' : 'silver'], scene);
   scene.add(mine.root, other.root); scars = [new CarScars(renderer, mine, stamps), new CarScars(renderer, other, stamps)];
   breakable(mine, () => velocity.clone()); breakable(other, () => new V()); for (const c of [mine, other]) c.showLattice(lattice);
   for (const b of $('cars').children) b.classList.toggle('on', b.dataset.car === name); restart(); busy = false;
@@ -169,9 +169,12 @@ function crash(hit, v, impulse, stone){
   shake = Math.min(1, shake + impulse/9000);
 }
 function breakable(car, speed){
-  car.onShatter = pane => {
-    const v = speed(), mid = pane.points[pane.points.length >> 1]; flecks.pane(pane.points, pane.normal, v, pane.area);
-    decals.drop('smash', mid, v.clone().multiplyScalar(0.3).addScaledVector(pane.normal, 0.8 + Math.random())); if (pane.area > 0.5) decals.drop('glass', mid, v.multiplyScalar(0.45).addScaledVector(pane.normal, 1.2));
+  let owed = 0;
+  car.onFall = list => {
+    for (const [x, y, z, a, b, c, i, j, k, area, film] of list){
+      const p = new V(...toView(x, y, z)), v = new V(...toView(a, b, c)); flecks.crumbs(p, v, new V(...toView(i, j, k)), area*(film ? 0.3 : 1));
+      owed += area*(film ? 0.8 : 2.2); if (owed > 1){ owed--; decals.drop('glass', p, v); }
+    }
   };
   car.onLens = (lamp, p) => { const v = speed(); flecks.lens(p, v, lamp > 2 ? [0.9, 0.05, 0.05] : [0.85, 0.87, 0.9]); if (lamp < 3) decals.drop('glass', p, v.multiplyScalar(0.4)); };
 }

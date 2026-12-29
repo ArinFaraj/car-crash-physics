@@ -24,7 +24,7 @@ void main() {
           expect(turn, lessThan(0.01), reason: '$model ${p.name}');
         }
         for (var i = 0; i < 12; i++) {
-          p.step(step, 0, const [], body.rest, body.rest);
+          p.step(step, 0, const [], body.rest, body.rest, folding: true);
         }
         final moved = [for (var i = 0; i < from.length; i++) (p.soft.x[i] - from[i]).abs()].reduce(math.max);
         expect(moved, lessThan(3e-3), reason: '$model ${p.name}');

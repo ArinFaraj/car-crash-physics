@@ -904,6 +904,9 @@ class Soft {
   final List<RigidBlock> blocks = [];
   final List<Obstacle> obstacles = [];
   final List<Tie> ties = [];
+
+  /// A set body has no springs left in it: only ties and contacts move it.
+  bool isSet = false;
   int keepCounter = 0;
 
   // The share of an overlap that a contact takes out: none for a body, 0.01 for its parts.
@@ -1229,8 +1232,10 @@ class Soft {
         t.aim((s + 1) / n);
       }
       stats.iterations += _solve(contacts, invH2);
-      for (final c in constraints) {
-        c.plastic(this, h);
+      if (!isSet) {
+        for (final c in constraints) {
+          c.plastic(this, h);
+        }
       }
       _keepOutside(contacts);
       for (var i = 0; i < x.length; i++) {
@@ -1347,8 +1352,10 @@ class Soft {
     for (var it = 0; it < maxIt; it++) {
       final test = it < maxIt - 1 && it >= minIt - 1;
       if (test) saved.setAll(0, x);
-      for (final c in constraints) {
-        c.solve(this, invH2);
+      if (!isSet) {
+        for (final c in constraints) {
+          c.solve(this, invH2);
+        }
       }
       for (final t in ties) {
         t.solve(this, invH2);

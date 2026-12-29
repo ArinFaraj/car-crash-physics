@@ -63,6 +63,10 @@ void main() {
   globalContext.setProperty('simCover'.toJS, _cover.toJS);
   globalContext.setProperty('simBind'.toJS, _bind.toJS);
   globalContext.setProperty('simSkin'.toJS, _skin.toJS);
+  globalContext.setProperty('simGlaze'.toJS, _glaze.toJS);
+  globalContext.setProperty('simPanes'.toJS, _paneNames.toJS);
+  globalContext.setProperty('simShards'.toJS, _shards.toJS);
+  globalContext.setProperty('simPieces'.toJS, _pieces.toJS);
   final ready = globalContext.getProperty<JSFunction?>('simReady'.toJS);
   ready?.callAsFunction();
 }
@@ -191,10 +195,61 @@ JSFloat32Array _bind(String model, JSFloat32Array at, JSUint8Array partOf, doubl
     _metal[model]!.$1.bind(_fromView(at.toDart), partOf.toDart, far, {...whole.toDart}).toJS;
 
 void _dress() {
+  final glass = _glass[car?.spec.model];
+  if (glass != null) {
+    wreck?.glaze(glass);
+    parked?.glaze(glass);
+  }
   final metal = _metal[car?.spec.model];
   if (metal == null) return;
   wreck?.dress(metal.$1, metal.$2);
   parked?.dress(metal.$1, metal.$2);
+}
+
+final Map<String, List<Pane>> _glass = {};
+
+void _glaze(String model, String window, JSFloat32Array at, JSUint32Array triangles) =>
+    (_glass[model] ??= []).add(Pane(window, _fromView(at.toDart), triangles.toDart));
+
+GlassPane? _paneOf(double which, double pane) => _which(which)?.glazing?.panes[pane.toInt()];
+
+JSArray<JSString> _paneNames(double which) =>
+    [for (final p in _which(which)?.glazing?.panes ?? const <GlassPane>[]) p.pane.window.toJS].toJS;
+
+JSFloat32Array? _pieces(double which, double pane) => _paneOf(which, pane)?.table.toJS;
+
+// Each piece is a fan around its middle with a wall on every edge. The second number of [piece] is how far a point is
+// from the crack, -1 on a wall, the third how well the crack shows.
+JSObject _shards(double which, double pane) {
+  final p = _paneOf(which, pane)!, at = <double>[], normals = <double>[], piece = <double>[];
+  void put(int i, V3 v, V3 n, double crack, double shows) {
+    at.addAll(v.xyz);
+    normals.addAll(n.xyz);
+    piece.addAll([i.toDouble(), crack, shows]);
+  }
+
+  const thick = 0.0022, gap = 0.0002;
+  for (final (i, s) in p.shards.indexed) {
+    final n = s.corners.length, middle = p.pane.at(s.middle), up = p.pane.normalAt(s.middle);
+    final corner = [for (final c in s.corners) p.pane.at(c)], normal = [for (final c in s.corners) p.pane.normalAt(c)];
+    for (var k = 0; k < n; k++) {
+      final j = (k + 1) % n, along = (corner[j] - corner[k]).norm, d = middle - corner[k];
+      final far = (d - along * d.dot(along)).len, rim = s.edges[k] == Shard.frame, shows = s.edges[k];
+      put(i, middle, up, rim ? 1 : far, shows);
+      put(i, corner[k], normal[k], rim ? 1 : 0, shows);
+      put(i, corner[j], normal[j], rim ? 1 : 0, shows);
+      if (rim) continue;
+      final out = along.cross(up), a = corner[k] - out * gap, b = corner[j] - out * gap;
+      final (c, e) = (a - normal[k] * (2 * thick), b - normal[j] * (2 * thick));
+      for (final v in [a, c, b, b, c, e]) {
+        put(i, v, out, -1, shows);
+      }
+    }
+  }
+  return JSObject()
+    ..setProperty('position'.toJS, Float32List.fromList(at).toJS)
+    ..setProperty('normal'.toJS, Float32List.fromList(normals).toJS)
+    ..setProperty('piece'.toJS, Float32List.fromList(piece).toJS);
 }
 
 JSFloat32Array? _skin(double which) => _which(which)?.skin?.table.toJS;
@@ -213,6 +268,13 @@ Map<String, Object> _wreckState(Wreck w) {
     'engine': w.engine?.damage ?? 0,
     'doors': [for (final d in w.doors) d.hinge.angle],
     'glass': [for (final g in w.glass.windows) g.state],
+    'panes': [
+      for (final p in w.glazing?.panes ?? const <GlassPane>[]) [p.version, p.revision]
+    ],
+    'falls': [
+      for (final f in w.glazing?.falls ?? const <GlassFall>[])
+        [..._list(f.at), ..._list(f.vel), ..._list(f.out), f.area, if (f.laminated) 1 else 0]
+    ],
     'parts': {for (final p in w.parts) p.name: p.damage},
   };
   if (identical(w, wreck)) hitImpulse = 0;
@@ -272,11 +334,11 @@ String _spec(double which) {
 bool _bends = false, _parkedBends = false, _odd = false;
 
 // While both cars bend they take turns, one a frame.
-void _moveSkins(double dt) {
-  final turns = _bends && _parkedBends, t = turns ? 2 * dt : dt;
+void _moveSkins() {
+  final turns = _bends && _parkedBends;
   _odd = !_odd;
-  if (!turns || _odd) _bends = wreck?.moveSkin(t) ?? false;
-  if (!turns || !_odd) _parkedBends = parked?.moveSkin(t) ?? false;
+  if (!turns || _odd) _bends = wreck?.moveSkin() ?? false;
+  if (!turns || !_odd) _parkedBends = parked?.moveSkin() ?? false;
 }
 
 String _step(double stick, double stickY, double gas, double brake, bool handbrake, double frameDt, bool assist) {
@@ -300,7 +362,9 @@ String _step(double stick, double stickY, double gas, double brake, bool handbra
     }
     accumulator -= h;
   }
-  _moveSkins(dt);
+  _moveSkins();
+  wreck?.moveGlass(dt);
+  parked?.moveGlass(dt);
   if (_shown?.car != c) _shown = _Shown(c);
   final now = _shown!..blend(accumulator / h);
   _parkedShown?.blend(accumulator / h);

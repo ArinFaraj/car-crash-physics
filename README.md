@@ -2,7 +2,8 @@
 
 Car handling and soft body crash damage in plain Dart, with a demo in the browser. The body is a lattice that crushes
 from the ends inward, with a layer of sheet metal on top that buckles, stretches, creases and tears. Bonnets, wings and
-bumpers hang on pins that wear out, glass cracks and breaks, and the driving model runs on the same car.
+bumpers hang on pins that wear out, glass cracks from the point of the hit and falls out in pieces, and the driving
+model runs on the same car.
 No dependencies, no engine needed.
 
 The three cars (sedan, hatch, suv) are made up. A program that draws cars from rules made the models in `web/cars`, and
@@ -58,6 +59,10 @@ wreck.glass.windows; // state of each pane
 wreck.fallen;        // parts that came off
 ```
 
+Glass that falls out in pieces is optional, because it needs the shape of each window from your model. Call
+`wreck.glaze(panes)` once, then `wreck.moveGlass(dt)` once per frame, and draw the pieces in `wreck.glazing`.
+`web/main.dart` and `web/glass.js` show how.
+
 `io.dart` is the only file that touches the disk. In a browser or a Flutter app pass the table texts yourself:
 `CarData.fromSources({...})` and `DamageData({...})`.
 
@@ -69,8 +74,8 @@ Only want the driving? Use `Car` without `Wreck`: call `car.step(1 / 120)`.
 |---|---|
 | `lib/src/drive` | tyres, suspension, engine, gearbox, differentials, brakes, player steering, chase camera |
 | `lib/src/damage` | the soft lattice and its solver, the sheet metal (`skin.dart`), panels on pins, glass, wheels, engine damage |
-| `lib/src/crash` | joins both: contacts with walls, posts, the ground and other cars, loose parts, the test lot |
-| `web` | the demo page in three.js: `car.js` ties a model to the metal and bends it, `engine.js` fills the engine bay, `effects.js` and `scars.js` do glass, debris and scratches |
+| `lib/src/crash` | joins both: contacts with walls, posts, the ground and other cars, loose parts, how a window breaks (`pane.dart`) and where its pieces go (`glazing.dart`), the test lot |
+| `web` | the demo page in three.js: `car.js` ties a model to the metal and bends it, `engine.js` fills the engine bay, `glass.js` draws broken windows, `effects.js` and `scars.js` do debris and scratches |
 | `docs/how-it-works.md` | what happens in a crash, step by step |
 | `docs/data.md` | the tables a car needs, for adding your own |
 
@@ -80,7 +85,7 @@ Values you may want to change are named in `lib/src/drive/tuning.dart` and `lib/
 
 - Grass and gravel give too much side grip. The tyre table has off road values (`off_*`), but the model does not use them
   fully yet.
-- Car against car is the slow case. In Node on a desktop, the slowest single steps of an 80 km/h hit take 12 to 15 ms.
+- Car against car is the slow case. While the two cars fold, single frames of the demo can take more than 30 ms.
 - The sheet metal stops at walls, the ground, the tyres and the engine, but not at itself, so deep folds can cross.
 - Tyres stay solid while the body bends.
 - A side hit on a post at 180 km/h folds the car too far.

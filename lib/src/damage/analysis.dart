@@ -11,6 +11,20 @@ class RigidFit {
   final List<List<double>> rot;
   const RigidFit(this.restCentre, this.centre, this.quat, this.rot);
 
+  void move(Float64List x, int i) {
+    final a = restCentre, b = centre, r = rot;
+    final u = x[i] - a[0], v = x[i + 1] - a[1], w = x[i + 2] - a[2];
+    for (var q = 0; q < 3; q++) {
+      x[i + q] = b[q] + r[q][0] * u + r[q][1] * v + r[q][2] * w;
+    }
+  }
+
+  void apply(Float64List x) {
+    for (var i = 0; i < x.length; i += 3) {
+      move(x, i);
+    }
+  }
+
   void undo(Float64List cur, Float64List out) {
     for (var i = 0; i < cur.length; i += 3) {
       final d = [cur[i] - centre[0], cur[i + 1] - centre[1], cur[i + 2] - centre[2]];
