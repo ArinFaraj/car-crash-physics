@@ -931,8 +931,11 @@ class Wreck {
     }
   }
 
-  // Panels fold while the nodes of the body move this fast (m/s), or while a tyre presses this deep into them (m).
-  static const _folds = 0.5, _jam = 0.008;
+  // Panels fold while the nodes of the body move this fast (m/s).
+  static const _folds = 0.5;
+
+  // A tyre dents a part it sits in at this speed (m/s).
+  static const _dents = 0.5;
   double get _fastestSway {
     var most = 0.0;
     for (var i = 0; i < _sway.length; i += 3) {
@@ -952,8 +955,11 @@ class Wreck {
       for (var i = 0; i < p.vel.length; i++) {
         p.vel[i] += fall[i % 3];
       }
-      final tyres = _ownTyres(p).toList(), jammed = tyres.any((t) => _inTyre(p, p.soft.x, t) > _jam);
-      p.step(dt, car.vel.len, near.followedBy(tyres), from, to, folding: folds || jammed);
+      final tyres = _ownTyres(p).toList();
+      p.step(dt, car.vel.len, near.followedBy(tyres), from, to, folding: folds);
+      for (final t in tyres) {
+        _dent(p, t, _dents * dt);
+      }
       final v = p.soft.motion(p.vel).velocity;
       final slip = V3(v[0], v[1], v[2]) - body;
       p.chafe(dt, slip.dot(slip));
@@ -996,6 +1002,21 @@ class Wreck {
       }
     }
     return deep;
+  }
+
+  static void _dent(dmg.Panel p, _OwnTyre tyre, double most) {
+    final x = p.soft.x;
+    for (final skin in p.soft.cage.skins) {
+      for (var i = 0; i < x.length; i += 3) {
+        final o = skin![i ~/ 3].at(x), a = x[i] + o[0], b = x[i + 1] + o[1], c = x[i + 2] + o[2];
+        final out = tyre.planeFor(a, b, c, 0);
+        if (out == null) continue;
+        final by = math.min(-out.dist(a, b, c), most);
+        x[i] += out.nx * by;
+        x[i + 1] += out.ny * by;
+        x[i + 2] += out.nz * by;
+      }
+    }
   }
 
   Iterable<(String, PartDrift)> get hanging => _live.map((p) => (p.name, PartDrift.of(p.driftFrom(soft.x))));

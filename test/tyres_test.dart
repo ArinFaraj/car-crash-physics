@@ -47,6 +47,19 @@ void main() {
     }
   });
 
+  test('a tyre dents the part it presses into and frees it', () {
+    for (final kmh in [176.0, 178.0, 181.0]) {
+      final lot = CrashLot(), w = Wreck(fresh('sedan'), damage, lot.solids);
+      lot.start(w.car, 'pole', kmh);
+      var inside = 0.0;
+      for (var i = 0; i < 1.5 / step; i++) {
+        w.step(step);
+        if (w.tyreOverlap > 0.02) inside += step;
+      }
+      expect(inside, lessThan(0.5), reason: '$kmh');
+    }
+  });
+
   test('a car without tables of its own gets a box lattice', () {
     final bare = Wreck(fresh('sedan'), DamageData(const {}), CrashLot().solids);
     expect(bare.realCage, isFalse);
