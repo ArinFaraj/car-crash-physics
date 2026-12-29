@@ -83,7 +83,8 @@ Values you may want to change are named in `lib/src/drive/tuning.dart` and `lib/
   each car solves its own side.
 - Car against car is the slow case. In Node on a desktop, single steps can take up to 24 ms at 100 km/h with detailed
   tables.
-- Tyres stay solid while the body bends.
+- Tyres stay solid while the body bends. In very hard hits a hanging bumper or wing can pass through a tyre for a moment,
+  up to about 12 cm deep.
 - A side hit on a post at 180 km/h folds the car too far.
 - No sound and no cracked mirror glass.
 

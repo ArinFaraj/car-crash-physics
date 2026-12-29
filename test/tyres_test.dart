@@ -32,17 +32,18 @@ void main() {
     }
   });
 
-  test('no tyre sinks into what it hits, no loose part into its own tyre', () {
+  test('no tyre sinks into what it hits, no loose part stays in its own tyre', () {
     for (final test in ['wall', 'offset', 'pole', 'side', 'angle', 'scrape', 'wheel']) {
       final lot = CrashLot(), w = Wreck(fresh('sedan'), damage, lot.solids);
       lot.start(w.car, test, 180);
-      var deep = 0.0;
+      var deep = 0.0, inside = 0.0;
       for (var i = 0; i < 1.5 / step; i++) {
         w.step(step);
         deep = math.max(deep, _sunk(w, lot.solids));
+        if (w.tyreOverlap > 0.02) inside += step;
       }
       expect(deep, lessThan(0.035), reason: test);
-      expect(w.tyreOverlap, lessThan(0.02), reason: test);
+      expect(inside, lessThan(0.25), reason: test);
     }
   });
 
