@@ -5,6 +5,7 @@ import 'dart:math' as math;
 import 'dart:typed_data';
 
 import 'package:car_crash_physics/car_crash_physics.dart';
+import 'package:car_crash_physics/damage.dart' show SkinMesh;
 
 late CarData data;
 Car? car;
@@ -59,6 +60,9 @@ void main() {
   globalContext.setProperty('simRepair'.toJS, _repair.toJS);
   globalContext.setProperty('simCage'.toJS, _cage.toJS);
   globalContext.setProperty('simNodes'.toJS, _nodes.toJS);
+  globalContext.setProperty('simCover'.toJS, _cover.toJS);
+  globalContext.setProperty('simBind'.toJS, _bind.toJS);
+  globalContext.setProperty('simSkin'.toJS, _skin.toJS);
   final ready = globalContext.getProperty<JSFunction?>('simReady'.toJS);
   ready?.callAsFunction();
 }
@@ -124,6 +128,7 @@ void _repair() {
     lot.park(other);
     parked = Wreck(other, d, lot.solids)..parked = true;
   }
+  _dress();
   hitImpulse = 0;
 }
 
@@ -142,6 +147,9 @@ String _cage(double which) {
     'rest': w.cage.rest,
     'cells': w.cage.cells,
     'real': w.realCage,
+    'engine': [
+      if (w.info.engineBone case final e?) ...[e, _list(Wreck.engineHalf)]
+    ],
     'boxMin': w.info.boxMin,
     'boxMax': w.info.boxMax,
     'groundZ': w.car.spec.wheels.map((x) => x.pos.z - x.radius).reduce(math.min),
@@ -156,9 +164,45 @@ JSFloat32Array _nodes(double which) {
   return Float32List.fromList(w == null ? const [] : w.soft.x).toJS;
 }
 
+final Map<String, (SkinMesh, Map<String, int>)> _metal = {};
+
+// The page sees y up and -z ahead.
+Float64List _fromView(Float32List p) {
+  final out = Float64List(p.length);
+  for (var i = 0; i < p.length; i += 3) {
+    out[i] = p[i];
+    out[i + 1] = -p[i + 2];
+    out[i + 2] = p[i + 1];
+  }
+  return out;
+}
+
+int _cover(String model, String parts, JSFloat32Array at, JSFloat32Array normals, JSUint32Array triangles,
+    JSUint8Array partOf, double spacing) {
+  final names = (jsonDecode(parts) as Map).cast<String, int>();
+  final mesh =
+      SkinMesh.cover(_fromView(at.toDart), _fromView(normals.toDart), triangles.toDart, partOf.toDart, spacing);
+  _metal[model] = (mesh, names);
+  if (car?.spec.model == model) _dress();
+  return mesh.count;
+}
+
+JSFloat32Array _bind(String model, JSFloat32Array at, JSUint8Array partOf, double far, JSUint8Array whole) =>
+    _metal[model]!.$1.bind(_fromView(at.toDart), partOf.toDart, far, {...whole.toDart}).toJS;
+
+void _dress() {
+  final metal = _metal[car?.spec.model];
+  if (metal == null) return;
+  wreck?.dress(metal.$1, metal.$2);
+  parked?.dress(metal.$1, metal.$2);
+}
+
+JSFloat32Array? _skin(double which) => _which(which)?.skin?.table.toJS;
+
 Map<String, Object> _wreckState(Wreck w) {
   final out = {
     'revision': w.revision,
+    'metal': w.skin?.revision ?? 0,
     'dent': w.maxDent,
     'impulse': identical(w, wreck) ? hitImpulse : w.impulse,
     'hitSpeed': w.peakHitSpeed,
@@ -225,11 +269,21 @@ String _spec(double which) {
   });
 }
 
+bool _bends = false, _parkedBends = false, _odd = false;
+
+// While both cars bend they take turns, one a frame.
+void _moveSkins(double dt) {
+  final turns = _bends && _parkedBends, t = turns ? 2 * dt : dt;
+  _odd = !_odd;
+  if (!turns || _odd) _bends = wreck?.moveSkin(t) ?? false;
+  if (!turns || !_odd) _parkedBends = parked?.moveSkin(t) ?? false;
+}
+
 String _step(double stick, double stickY, double gas, double brake, bool handbrake, double frameDt, bool assist) {
   final c = car;
   if (c == null) return '{}';
   const h = 1 / 120;
-  final dt = math.min(frameDt, 0.1);
+  final dt = math.min(frameDt, 1 / 30);
   accumulator += dt;
   driver.steerAssistEnabled = assist;
   driver.apply(c, stick: stick, stickY: stickY, gas: gas, brake: brake, handbrake: handbrake, dt: dt);
@@ -246,6 +300,7 @@ String _step(double stick, double stickY, double gas, double brake, bool handbra
     }
     accumulator -= h;
   }
+  _moveSkins(dt);
   if (_shown?.car != c) _shown = _Shown(c);
   final now = _shown!..blend(accumulator / h);
   _parkedShown?.blend(accumulator / h);
@@ -324,8 +379,10 @@ Map<String, Object> _pose(Car c, Wreck? w, [_Shown? s]) => {
           }
       ],
       'panels': [
+        if (w?.engineDrift case final d?) _drift('engine', d, false),
         for (final (name, d) in w?.hanging ?? const <(String, PartDrift)>[]) _drift(name, d, false),
-        for (final l in w?.fallen ?? const <LoosePanel>[]) _drift(l.name, l.placed, true),
+        for (final l in w?.fallen ?? const <LoosePanel>[])
+          _drift(l.name, w?.panels.any((p) => p.name == l.name) ?? false ? l.flown : l.placed, true),
       ],
       'loose': [
         for (final l in w?.loose ?? const <LooseWheel>[])

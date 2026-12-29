@@ -708,8 +708,8 @@ void _rules() {
           engineEffectStrength(300, flag: true) == 0 &&
           engineAudioDamaged(399) &&
           !engineAudioDamaged(400));
-  final loose = Soft(cage, p), kg = 1 / loose.invMass.first;
-  check('the nodes share the handling mass evenly', (kg * cage.nodeCount - 1500).abs() < 1e-6);
+  final loose = Soft(cage, p), kg = loose.invMass.fold(0.0, (sum, w) => sum + 1 / w);
+  check('the nodes share the handling mass', (kg - 1500).abs() < 1e-6);
   final spin = Float64List(cage.nodeCount * 3);
   for (var i = 0; i < cage.nodeCount; i++) {
     spin[i * 3] = 3 - 0.4 * loose.x[i * 3 + 1];

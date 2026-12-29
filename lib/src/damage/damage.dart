@@ -14,3 +14,4 @@ export 'wheel.dart';
 export 'crash_rules.dart';
 export 'panel.dart';
 export 'picker.dart';
+export 'skin.dart';

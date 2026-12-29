@@ -1,7 +1,8 @@
 # Car crash physics
 
-Car handling and soft body crash damage in plain Dart, with a demo in the browser. The body is a lattice that bends for
-good, bonnets and bumpers hang on pins that tear, glass cracks and breaks, and the driving model runs on the same car.
+Car handling and soft body crash damage in plain Dart, with a demo in the browser. The body is a lattice that crushes
+from the ends inward, with a layer of sheet metal on top that buckles, stretches, creases and tears. Bonnets, wings and
+bumpers hang on pins that wear out, glass cracks and breaks, and the driving model runs on the same car.
 No dependencies, no engine needed.
 
 The three cars (sedan, hatch, suv) are made up. A program that draws cars from rules made the models in `web/cars`, and
@@ -67,9 +68,9 @@ Only want the driving? Use `Car` without `Wreck`: call `car.step(1 / 120)`.
 | folder | what |
 |---|---|
 | `lib/src/drive` | tyres, suspension, engine, gearbox, differentials, brakes, player steering, chase camera |
-| `lib/src/damage` | the soft lattice and its solver, dents, panels on pins, glass, wheels, engine damage |
+| `lib/src/damage` | the soft lattice and its solver, the sheet metal (`skin.dart`), panels on pins, glass, wheels, engine damage |
 | `lib/src/crash` | joins both: contacts with walls, posts, the ground and other cars, loose parts, the test lot |
-| `web` | the demo page in three.js: `car.js` ties a model to the lattice and bends it, `effects.js` and `scars.js` do glass, debris and scratches |
+| `web` | the demo page in three.js: `car.js` ties a model to the metal and bends it, `engine.js` fills the engine bay, `effects.js` and `scars.js` do glass, debris and scratches |
 | `docs/how-it-works.md` | what happens in a crash, step by step |
 | `docs/data.md` | the tables a car needs, for adding your own |
 
@@ -79,12 +80,9 @@ Values you may want to change are named in `lib/src/drive/tuning.dart` and `lib/
 
 - Grass and gravel give too much side grip. The tyre table has off road values (`off_*`), but the model does not use them
   fully yet.
-- Two cars that hit each other lose too much speed between them, up to 40 percent of the momentum in a slow hit, because
-  each car solves its own side.
-- Car against car is the slow case. In Node on a desktop, single steps can take up to 24 ms at 100 km/h with detailed
-  tables.
-- Tyres stay solid while the body bends. In very hard hits a hanging bumper or wing can pass through a tyre for a moment,
-  up to about 12 cm deep.
+- Car against car is the slow case. In Node on a desktop, the slowest single steps of an 80 km/h hit take 12 to 15 ms.
+- The sheet metal stops at walls, the ground, the tyres and the engine, but not at itself, so deep folds can cross.
+- Tyres stay solid while the body bends.
 - A side hit on a post at 180 km/h folds the car too far.
 - No sound and no cracked mirror glass.
 

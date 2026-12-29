@@ -89,6 +89,11 @@ class _CarObstacle extends dmg.Obstacle {
   final int side, ownSide;
   late final ShapePose _skin = other._skinNow;
   late final (V3, V3) _bounds = _skin.bounds(side);
+  late final double _radius = () {
+    final (lo, hi) = _bounds;
+    final c = other.car.com;
+    return V3(math.max(c.x - lo.x, hi.x - c.x), math.max(c.y - lo.y, hi.y - c.y), math.max(c.z - lo.z, hi.z - c.z)).len;
+  }();
   late final double _friction = self.params.v('contact.friction');
   late final Quat _rest = self._from.rot.conj * other._from.rot;
   _CarObstacle(this.self, this.other, this.surface, this.side, this.ownSide);
@@ -118,7 +123,15 @@ class _CarObstacle extends dmg.Obstacle {
         own(body.angVel));
   }
 
-  Quat get _turn => Quat(mover.turn[3], mover.turn[0], mover.turn[1], mover.turn[2]) * _rest;
+  Quat _last = const Quat(0, 0, 0, 0), _turned = const Quat(0, 0, 0, 0);
+  Quat get _turn {
+    final t = mover.turn;
+    if (t[3] == _last.w && t[0] == _last.x && t[1] == _last.y && t[2] == _last.z) return _turned;
+    _last = Quat(t[3], t[0], t[1], t[2]);
+    return _turned = _last * _rest;
+  }
+
+  late final V3 _normal = CarShape.normals[side];
 
   // One contact list serves both cars, so the other car's corners count too.
   @override
@@ -136,8 +149,10 @@ class _CarObstacle extends dmg.Obstacle {
 
   @override
   dmg.Plane? planeFor(double x, double y, double z, double margin) {
-    final m = mover, turn = _turn;
-    final p = turn.unrotate(V3(x - m.at[0], y - m.at[1], z - m.at[2])) + other.car.com;
+    final m = mover, turn = _turn, far = _radius + margin;
+    final ax = x - m.at[0], ay = y - m.at[1], az = z - m.at[2];
+    if (ax * ax + ay * ay + az * az > far * far) return null;
+    final p = turn.unrotate(V3(ax, ay, az)) + other.car.com;
     final (lo, hi) = _bounds;
     if (p.x < lo.x - margin ||
         p.x > hi.x + margin ||
@@ -149,7 +164,7 @@ class _CarObstacle extends dmg.Obstacle {
     }
     final d = _skin.distance(side, p);
     if (d == null || d >= margin || d < -Wreck._deepest) return null;
-    final n = turn.rotate(CarShape.normals[side]);
+    final n = turn.rotate(_normal);
     return dmg.Plane(n.x, n.y, n.z, n.x * x + n.y * y + n.z * z - d, _friction);
   }
 }
@@ -272,7 +287,7 @@ class Wreck {
   Pose _from = const Pose(V3.zero, Quat.identity), _to = const Pose(V3.zero, Quat.identity);
 
   Wreck._(this.car, this.solids, this.params, this.cage, this.realCage, this.info, dmg.DamageData data) {
-    cage.lumpMass(info.mass);
+    cage.lumpMass(info.mass, at: car.com.xyz);
     soft = dmg.Soft(cage, params);
     glass = dmg.GlassSensors(params, cage, dmg.GlassSensors.build(cage, info));
     parts = dmg.makeParts(cage, params);
@@ -339,6 +354,63 @@ class Wreck {
   }
 
   bool get awake => _bending;
+
+  dmg.Skin? skin;
+
+  /// Dresses the lattice in sheet metal. [parts] gives the number each part has in the mesh.
+  void dress(dmg.SkinMesh mesh, Map<String, int> parts) => skin = dmg.Skin(mesh, cage.rawCells, cage.rest, [
+        for (final p in panels)
+          if (parts[p.name] case final id?) (p, id)
+      ]);
+
+  /// Moves the sheet metal to where the crash has taken the lattice. Once per picture is enough.
+  bool moveSkin(double dt) => skin?.update(soft.x, _hardThings, dt) ?? false;
+
+  List<dmg.SkinBlock> get _hardThings {
+    final turn = car.rot.conj;
+    List<double> axes(V3 x, V3 y) => [...turn.rotate(x).xyz, ...turn.rotate(y).xyz, ...turn.rotate(x.cross(y)).xyz];
+    return [
+      dmg.SkinBlock(axes(V3.ux, V3.uy), _local(V3(car.pos.x, car.pos.y, 0)).xyz, const []),
+      for (final s in solids)
+        if (s.near(car.pos, _reach))
+          switch (s) {
+            BoxSolid() => dmg.SkinBlock(
+                axes(V3(math.cos(s.yaw), math.sin(s.yaw), 0), V3(-math.sin(s.yaw), math.cos(s.yaw), 0)),
+                _local(s.centre).xyz,
+                s.half.xyz),
+            PoleSolid() => dmg.SkinBlock(
+                axes(V3.ux, V3.uy), _local(V3(s.x, s.y, s.height / 2)).xyz, [s.radius, s.radius, s.height / 2],
+                round: true),
+            _ => const dmg.SkinBlock([1, 0, 0, 0, 1, 0, 0, 0, 1], [0, 0, 0], [0, 0, 0]),
+          },
+      for (final (i, w) in car.wheels.indexed)
+        if (!w.gone)
+          () {
+            final sin = math.sin(w.steerAngle), cos = math.cos(w.steerAngle), f = V3(sin, cos, 0);
+            return dmg.SkinBlock([...f.xyz, 0, 0, 1, cos, -sin, 0], wheelCentre(i).xyz,
+                [w.geom.radius - 0.015, w.geom.radius, hubs[i].hub.width / 2 - 0.01],
+                round: true);
+          }(),
+      if (engineDrift case final d?)
+        dmg.SkinBlock([
+          for (final a in const [V3.ux, V3.uy, V3.uz]) ...d.turn.rotate(a).xyz
+        ], d.at(_engineAt).xyz, engineHalf.xyz),
+    ];
+  }
+
+  static const engineHalf = V3(0.33, 0.27, 0.25);
+  V3 get _engineAt => V3(info.engineBone![0], info.engineBone![1], info.engineBone![2] - 0.12);
+  late final dmg.MountBinding? _engineMount =
+      info.engineBone == null ? null : dmg.bindMount(cage.rawCells, cage.rest, _engineAt.xyz);
+
+  /// The engine does not bend. It moves with the cell it sits in.
+  PartDrift? get engineDrift {
+    final m = _engineMount;
+    if (m == null || !realCage) return null;
+    Float64List corners(Float64List x) =>
+        Float64List.fromList([for (final p in dmg.cellCorners(cage.rawCells[m.cell], x)) ...p]);
+    return PartDrift.of(dmg.fitToRest(corners(cage.rest), corners(soft.x), List.filled(8, 1)));
+  }
 
   V3 mountShift(int wheel) {
     final b = _mounts[wheel];
@@ -449,6 +521,9 @@ class Wreck {
       }
       w.awake ? w._bend(dt, returned) : w._swing(dt);
     }
+    for (final p in pairs) {
+      _evenOut(p.a, p.b);
+    }
     for (final (w, at, j) in returned) {
       final body = w.car.crashBody()..applyCapped(at - w.car.pos, -j);
       w.car.takeCrashBody(body);
@@ -465,6 +540,17 @@ class Wreck {
       }
     }
   }
+
+  // Each car bends against its own picture of the other, so the two pushes differ. Both cars get the mean of them.
+  static void _evenOut(Wreck a, Wreck b) {
+    final onA = a._shoved.remove(b), onB = b._shoved.remove(a);
+    if (onA == null && onB == null || !a.awake || !b.awake) return;
+    final gap = (onA ?? V3.zero) + (onB ?? V3.zero);
+    a.car.vel = a.car.vel - gap * (0.5 / a.car.spec.mass);
+    b.car.vel = b.car.vel - gap * (0.5 / b.car.spec.mass);
+  }
+
+  final Map<Wreck, V3> _shoved = {};
 
   // The lattice of a vehicle takes no part against something under 100 kg or 15 times lighter than it.
   bool _yields(Wreck o) => realCage && o.car.spec.mass >= 100 && car.spec.mass <= 15 * o.car.spec.mass;
@@ -761,6 +847,7 @@ class Wreck {
       final j = _from.rot.rotate(V3(x, y, z));
       if (_solidOf(o) case final s?) _note(s, this, cp, j);
       if (o is! _CarObstacle) return;
+      _shoved.update(o.other, (q) => q + j, ifAbsent: () => j);
       _note(o.other, this, cp, j);
       o.other._note(this, this, cp, -j);
       if (!o.other.awake) returned.add((o.other, _world(cp), j));
@@ -908,7 +995,8 @@ class Wreck {
         car.rot,
         car.rot.rotate(v(m.velocity)),
         car.rot.rotate(v(m.spin)),
-        PartDrift(drift.from, drift.to - middle, drift.turn)));
+        PartDrift(drift.from, drift.to - middle, drift.turn),
+        middle));
   }
 
   bool _hangs(SmallPart s) => panels.any((p) => p.name == s.parent && p.state != dmg.PanelState.fixed);
@@ -950,6 +1038,23 @@ class Wreck {
     }
   }
 
+  // A light or plate has nothing left to sit in once the metal around it is crushed.
+  static const _crushed = 0.6;
+  void _crushSmall() {
+    for (final s in small) {
+      if (s.off || s.mirror || _hangs(s)) continue;
+      double size(Float64List x) {
+        final j = dmg.trilinearJacobian(dmg.cellCorners(cage.rawCells[s.cell], x), s.at.x, s.at.y, s.at.z);
+        final [a, b, c] = [for (final v in j) V3(v[0], v[1], v[2])];
+        return a.dot(b.cross(c));
+      }
+
+      if (size(soft.x) > _crushed * size(cage.rest)) continue;
+      s.off = true;
+      _dropSmall(s);
+    }
+  }
+
   void _dropSmall(SmallPart s) {
     _takeOff(s.name);
     final cell = cage.rawCells[s.cell];
@@ -958,7 +1063,7 @@ class Wreck {
     V3 now(V3 p) => bent.to + bent.turn.rotate(p - bent.from);
     final middle = now(s.middle), off = car.rot.rotate(middle - car.com);
     fallen.add(LoosePanel(s.name, s.kg, [for (final p in s.corners) now(p) - middle], car.pos + off, car.rot,
-        car.pointVel(off), car.angVel, PartDrift(bent.from, bent.to - middle, bent.turn)));
+        car.pointVel(off), car.angVel, PartDrift(bent.from, bent.to - middle, bent.turn), middle));
     revision++;
   }
 
@@ -1311,6 +1416,7 @@ class Wreck {
       _collide(dmg.collisionAmount(total, car.spec.mass, _bounce, _frameDt), at, struck);
     }
     if (_pushes.isNotEmpty) _hitSmall();
+    if (awake) _crushSmall();
     _pushes.clear();
   }
 

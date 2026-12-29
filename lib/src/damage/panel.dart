@@ -213,24 +213,30 @@ class SheetPin implements Tie {
   // Axes in 0..8 and the point in 9..11. The highest bit of a corner is the first coordinate.
   static void _frame(Float64List x, List<int> nodes, List<double> u, List<double> rows, Float64List out) {
     final n = nodes.length, dims = n == 8 ? 3 : 2;
-    final d = Float64List(9);
-    out.fillRange(9, 12, 0);
+    final d = _basis..fillRange(0, 9, 0);
+    final flat = dims == 2, ua = u[0], ub = u[1], uc = flat ? 0.0 : u[2];
+    var px = 0.0, py = 0.0, pz = 0.0;
     for (var i = 0; i < n; i++) {
-      double side(int a) => (i >> (dims - 1 - a)) & 1 == 1 ? u[a] : 1 - u[a];
-      for (var a = 0; a <= dims; a++) {
-        var w = 1.0;
-        for (var b = 0; b < dims; b++) {
-          w *= a == b ? ((i >> (dims - 1 - a)) & 1 == 1 ? 1 : -1) : side(b);
-        }
-        for (var q = 0; q < 3; q++) {
-          if (a < dims) {
-            d[a * 3 + q] += w * x[nodes[i] * 3 + q];
-          } else {
-            out[9 + q] += w * x[nodes[i] * 3 + q];
-          }
-        }
-      }
+      final a = (i >> (dims - 1)) & 1 == 1, b = (i >> (dims - 2)) & 1 == 1, c = !flat && i & 1 == 1;
+      final wa = a ? ua : 1 - ua, wb = b ? ub : 1 - ub, wc = c ? uc : 1 - uc;
+      final da = (a ? 1 : -1) * wb * wc, db = (b ? 1 : -1) * wa * wc, dc = (c ? 1 : -1) * wa * wb, w = wa * wb * wc;
+      final o = nodes[i] * 3, x0 = x[o], x1 = x[o + 1], x2 = x[o + 2];
+      d[0] += da * x0;
+      d[1] += da * x1;
+      d[2] += da * x2;
+      d[3] += db * x0;
+      d[4] += db * x1;
+      d[5] += db * x2;
+      d[6] += dc * x0;
+      d[7] += dc * x1;
+      d[8] += dc * x2;
+      px += w * x0;
+      py += w * x1;
+      pz += w * x2;
     }
+    out[9] = px;
+    out[10] = py;
+    out[11] = pz;
     if (dims == 2) {
       d[6] = d[1] * d[5] - d[2] * d[4];
       d[7] = d[2] * d[3] - d[0] * d[5];
@@ -242,7 +248,6 @@ class SheetPin implements Tie {
       }
     }
     _square(out);
-    _basis.setAll(0, d);
   }
 
   static final Float64List _basis = Float64List(9);
@@ -599,11 +604,11 @@ class Panel {
   void follow(Float64List body) => _place(body, soft.x);
 
   void _place(Float64List body, Float64List out) {
-    for (final (i, (a, b)) in _skin.indexed) {
-      final p = a.at(body), q = b.at(body);
-      for (var k = 0; k < 3; k++) {
-        out[i * 3 + k] = (p[k] + q[k]) / 2;
-      }
+    out.fillRange(0, out.length, 0);
+    for (var i = 0; i < _skin.length; i++) {
+      final (a, b) = _skin[i];
+      a.addTo(out, i * 3, body, 0.5);
+      b.addTo(out, i * 3, body, 0.5);
     }
   }
 

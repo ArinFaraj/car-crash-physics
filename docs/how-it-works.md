@@ -23,12 +23,33 @@ engine and gearbox, brakes, then the spin of the wheels together with their grip
    half a second after the last hard push.
 2. The lattice is made of hex cells with a volume, a stiffness and a yield point, plus folds between them. Each step is
    cut into substeps by speed, and each substep solves cells, folds and contacts in a few passes (XPBD).
-3. A cell strained past its yield point keeps part of the new shape. That is the dent.
+3. A cell pushed past its yield point gives way at a fixed force and keeps the new shape. That force is capped inside
+   the solver pass, so a car crushes at the same force at any speed. A cell that has lost a third of its length packs
+   solid and pushes back harder.
 4. The collision mesh is tied to the cells, so a bent car also collides with its bent shape. Its deepest points against
    walls, posts, the ground and other cars become the contacts.
 5. The nodes carry the mass of the car. Their mean motion and spin give the motion of the whole car after the hit.
 
-Two cars that meet share one list of contacts, but each solves its own side.
+Strength differs along the car: soft nose and tail, a stiff cabin, and a hard, heavy cell where the engine sits. The nose
+folds first and the cabin mostly keeps its shape. Into a wall at 56 km/h the sedan crushes about 0.6 m in 90 ms.
+
+Two cars that meet share one list of contacts. Each solves its own side, then both get the mean of the two pushes, so no
+momentum is lost.
+
+## Sheet metal
+
+The lattice is coarse, so it only says where the metal has to go. `lib/src/damage/skin.dart` puts a few thousand points
+on the outside of the car, about 6 cm apart, and moves them once per frame:
+
+1. Each point is carried along by its lattice cell, or by its panel once that hangs loose.
+2. Links between neighbours keep their length. When the lattice under them gets shorter, the metal has nowhere to go and
+   buckles. Longer links across two neighbours resist folding.
+3. Past a few percent the links yield: folds stay, stretched metal stays stretched, and a link pulled past 1.55 times its
+   length tears and leaves a hole.
+4. Points stop at walls, posts, the ground, the tyres and the engine, so metal wraps around what it hits.
+
+Metal far from the hit stays asleep and costs almost nothing. Every point has a small frame that turns and stretches with
+its neighbours, and the page blends four of them for each vertex of the model. Vertices deeper inside follow the lattice.
 
 ## Parts
 
@@ -37,8 +58,11 @@ Two cars that meet share one list of contacts, but each solves its own side.
 - **Doors and lids** can lose their latch in a hit and then swing on their hinge. Air pushes a door shut and a bonnet
   open.
 - **Glass**: a pane cracks or breaks when its frame bends, when something hits it, and the windscreen also when the car
-  stops hard. One hit does not take every pane.
-- **Mirrors, lights and plates** come off after one hard push, sooner if earlier hits loosened them.
+  stops hard. One hit does not take every pane. In the demo the windscreen is laminated: it cracks into webs and stays
+  in its frame, and only a very hard hit opens a hole. The other panes crumble.
+- **Mirrors, lights and plates** come off after one hard push, sooner if earlier hits loosened them. Lights and plates
+  also drop when the metal around them is crushed.
+- **Airbags** (demo only) fire in a hard frontal hit.
 - **Wheels** collect damage, lean, wobble and come off. Tyres stay solid.
 
 `lib/src/damage/params.dart` holds the numbers behind all of this.

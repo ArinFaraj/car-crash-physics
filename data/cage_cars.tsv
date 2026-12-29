@@ -1,4 +1,4 @@
 vehicle	lattice_mass_kg	damage_map_scale	damage_offset_scale	body_nodes	body_cells
-sedan	1550.0	0.6	1	72	30
-hatch	1250.0	0.6	1	72	30
-suv	2150.0	0.6	1	72	30
+sedan	1550.0	0.6	1	120	54
+hatch	1250.0	0.6	1	120	54
+suv	2150.0	0.6	1	120	54

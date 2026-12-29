@@ -77,7 +77,7 @@ export class CarScars {
     const M = this.car.root.matrix, inv = M.clone().invert(), p = new V(), n = new V(), out = []; [this.now, this.old] = [this.old, this.now];
     const e = M.elements, at = this.at ||= [0, 0, 0];
     this.points.forEach((q, i) => {
-      this.car.place(q.bind, this.car.nodes, at); const [x, y, z] = at;
+      this.car.spot(q, at); const [x, y, z] = at;
       p.set(e[0]*x + e[4]*y + e[8]*z + e[12], e[1]*x + e[5]*y + e[9]*z + e[13], e[2]*x + e[6]*y + e[10]*z + e[14]); this.now[i*3] = p.x; this.now[i*3 + 1] = p.y; this.now[i*3 + 2] = p.z;
       if (near && p.distanceTo(near) > 0.6) return;
       const f = faces(p, n.copy(q.normal).transformDirection(M)); if (!f) return;

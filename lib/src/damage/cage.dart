@@ -49,6 +49,15 @@ class NodeBlend {
     }
     return [a, b, c];
   }
+
+  void addTo(Float64List out, int i, Float64List x, double by) {
+    for (var k = 0; k < nodes.length; k++) {
+      final n = nodes[k] * 3, w = weights[k] * by;
+      out[i] += w * x[n];
+      out[i + 1] += w * x[n + 1];
+      out[i + 2] += w * x[n + 2];
+    }
+  }
 }
 
 List<Map<String, String>> parseTsv(String text) {
@@ -208,8 +217,9 @@ class DamageData {
 }
 
 class HexRecord {
-  final double volume, young, nu, zeta, yieldMin, yieldMax, creep;
-  const HexRecord(this.volume, this.young, this.nu, this.zeta, this.yieldMin, this.yieldMax, this.creep);
+  final double volume, young, nu, zeta, yieldMin, yieldMax, creep, density;
+  const HexRecord(this.volume, this.young, this.nu, this.zeta, this.yieldMin, this.yieldMax, this.creep,
+      [this.density = 1]);
 }
 
 // A point on the collision shape of [part]: a body cell and where in it, 0 to 255 along each side.
@@ -407,8 +417,8 @@ class Cage {
     final recs = List<HexRecord?>.filled(rawCells.length, null);
     for (final r in hexCells) {
       double d(String k) => double.parse(r[k]!);
-      recs[int.parse(r['cell']!)] =
-          HexRecord(d('volume'), d('young'), d('nu'), d('zeta'), d('yield'), d('yield_max'), d('creep'));
+      recs[int.parse(r['cell']!)] = HexRecord(d('volume'), d('young'), d('nu'), d('zeta'), d('yield'), d('yield_max'),
+          d('creep'), double.tryParse(r['density'] ?? '') ?? 1);
     }
     final bends = [
       for (final r in folds)
@@ -494,20 +504,47 @@ class Cage {
           ];
   }
 
-  void lumpMass(double total) {
+  // Half of the mass is shared evenly: a contact would throw a corner that weighs next to nothing.
+  static const _even = 0.5;
+
+  /// Shares [total] kg among the nodes by the volume and density around them, with the middle of it all [at] a place.
+  void lumpMass(double total, {List<double>? at}) {
     final m = Float64List(nodeCount);
     var sum = 0.0;
     for (var c = 0; c < cellCount; c++) {
-      final v = cellVolume(c, rest);
+      final v = cellVolume(c, rest) * (records[c]?.density ?? 1);
       for (final n in cells[c]) {
         m[n] += v / 8;
       }
       sum += v;
     }
     for (var n = 0; n < nodeCount; n++) {
-      m[n] *= total / sum;
+      m[n] = (1 - _even) * m[n] * total / sum + _even * total / nodeCount;
     }
+    if (at != null) _balance(m, total, at);
     nodeMass = m;
+  }
+
+  // Tilts the masses along each axis until their middle is [at].
+  void _balance(Float64List m, double total, List<double> at) {
+    for (var round = 0; round < 30; round++) {
+      for (var a = 0; a < 3; a++) {
+        var first = 0.0, second = 0.0;
+        for (var n = 0; n < nodeCount; n++) {
+          final d = rest[n * 3 + a] - at[a];
+          first += m[n] * d;
+          second += m[n] * d * d;
+        }
+        var sum = 0.0;
+        for (var n = 0; n < nodeCount; n++) {
+          m[n] *= math.max(0.3, 1 - first / second * (rest[n * 3 + a] - at[a]));
+          sum += m[n];
+        }
+        for (var n = 0; n < nodeCount; n++) {
+          m[n] *= total / sum;
+        }
+      }
+    }
   }
 
   String cellName(int c) {

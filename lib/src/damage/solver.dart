@@ -88,6 +88,7 @@ final _n = Float64List(3);
 const _cornerFloor = 0.001;
 const _alphaFloor = 1.0000009e-18;
 const _lengthFloor = 1e-6;
+const _packed = 0.3, _packing = 8.0;
 
 class HexCell implements Constraint {
   @override
@@ -231,28 +232,45 @@ class HexCell implements Constraint {
     volumeStrain = 0;
   }
 
+  // Crushed metal packs solid: past a third of its length a cell takes ever more push.
+  double _strength(double r) => y.min * (r > -_packed ? 1 : 1 - _packing * (r + _packed));
+
+  static final Float64List _at = Float64List(24);
+
+  // A push past the yield point is cut inside the pass, so the metal gives way at the same force at any speed.
   @override
   void solve(Soft s, double invH2) {
     if (rigid) return;
-    final x = s.x, w = s.invMass;
+    final x = s.x, w = s.invMass, at = _at;
     if (volumeCompliance != 0) _solveVolume(x, w, invH2);
+    final flows = !flipped && y.creep * y.creep >= invH2;
     for (final block in _blocks) {
-      final snap = [
-        for (var k = 0; k < 8; k++) [x[nodes[k] * 3], x[nodes[k] * 3 + 1], x[nodes[k] * 3 + 2]]
-      ];
+      for (var k = 0; k < 8; k++) {
+        final n = nodes[k] * 3;
+        at[k * 3] = x[n];
+        at[k * 3 + 1] = x[n + 1];
+        at[k * 3 + 2] = x[n + 2];
+      }
       for (final g in block) {
         for (var q = 0; q < 4; q++) {
           final p = g * 4 + q;
           final ia = _pairs[p][0], ib = _pairs[p][1];
           final a = nodes[ia], b = nodes[ib];
-          final dx = snap[ia][0] - snap[ib][0], dy = snap[ia][1] - snap[ib][1], dz = snap[ia][2] - snap[ib][2];
+          final dx = at[ia * 3] - at[ib * 3],
+              dy = at[ia * 3 + 1] - at[ib * 3 + 1],
+              dz = at[ia * 3 + 2] - at[ib * 3 + 2];
           final d2 = dx * dx + dy * dy + dz * dz;
           final len = d2 >= 1.17549435e-38 ? math.sqrt(d2) : 0.0;
           final c = len * invL0[p] - 1 - r[p];
           final alpha = math.max(scale * compliance[p] * invH2, _alphaFloor);
           final sigma = (w[a] + w[b]) * invL0[p] * invL0[p] + alpha;
-          final dl = -(c + alpha * lambda[p]) / sigma;
-          lambda[p] += dl;
+          var next = lambda[p] - (c + alpha * lambda[p]) / sigma;
+          if (flows) {
+            final most = _strength(r[p]) / alpha;
+            next = next.clamp(-most, most).toDouble();
+          }
+          final dl = next - lambda[p];
+          lambda[p] = next;
           final k = invL0[p] / math.max(len, _lengthFloor);
           final ka = w[a] * dl * k, kb = w[b] * dl * k;
           x[a * 3] += ka * dx;
@@ -266,31 +284,47 @@ class HexCell implements Constraint {
     }
   }
 
+  static final Float64List _j = Float64List(9), _cof = Float64List(9);
+
   void _solveVolume(Float64List x, Float64List w, double invH2) {
-    final j = _jacobian(x, nodes);
-    final cof = [_cross(j[1], j[2]), _cross(j[2], j[0]), _cross(j[0], j[1])];
-    final detJ = j[0][0] * cof[0][0] + j[0][1] * cof[0][1] + j[0][2] * cof[0][2];
+    final j = _j, cof = _cof;
+    j.fillRange(0, 9, 0);
+    for (var k = 0; k < 8; k++) {
+      final n = nodes[k] * 3, px = 0.25 * x[n], py = 0.25 * x[n + 1], pz = 0.25 * x[n + 2];
+      for (var a = 0; a < 3; a++) {
+        final s = (k >> a) & 1 == 1 ? 1.0 : -1.0;
+        j[a * 3] += s * px;
+        j[a * 3 + 1] += s * py;
+        j[a * 3 + 2] += s * pz;
+      }
+    }
+    for (var a = 0; a < 3; a++) {
+      final u = (a + 1) % 3 * 3, v = (a + 2) % 3 * 3;
+      cof[a * 3] = j[u + 1] * j[v + 2] - j[u + 2] * j[v + 1];
+      cof[a * 3 + 1] = j[u + 2] * j[v] - j[u] * j[v + 2];
+      cof[a * 3 + 2] = j[u] * j[v + 1] - j[u + 1] * j[v];
+    }
+    final detJ = j[0] * cof[0] + j[1] * cof[1] + j[2] * cof[2];
     volumeStrain = detJ * detRestInverse - 1;
     final c = volumeStrain - restVolume;
     final alpha = math.max(scale * (1 / volume) * invH2 * volumeCompliance, _alphaFloor);
-    final grad = List.generate(8, (_) => [0.0, 0.0, 0.0]);
+    final g = 0.25 * detRestInverse;
     var sum = 0.0;
     for (var k = 0; k < 8; k++) {
-      for (var a = 0; a < 3; a++) {
-        final sg = ((k >> a) & 1) == 1 ? 0.25 : -0.25;
-        for (var q = 0; q < 3; q++) {
-          grad[k][q] += sg * cof[a][q] * detRestInverse;
-        }
-      }
-      sum += w[nodes[k]] * (grad[k][0] * grad[k][0] + grad[k][1] * grad[k][1] + grad[k][2] * grad[k][2]);
+      final a = k & 1 != 0 ? g : -g, b = k & 2 != 0 ? g : -g, d = k & 4 != 0 ? g : -g;
+      final gx = a * cof[0] + b * cof[3] + d * cof[6];
+      final gy = a * cof[1] + b * cof[4] + d * cof[7];
+      final gz = a * cof[2] + b * cof[5] + d * cof[8];
+      sum += w[nodes[k]] * (gx * gx + gy * gy + gz * gz);
     }
     final dl = (-c - alpha * lambdaVolume) / (sum + alpha);
     lambdaVolume += dl;
     for (var k = 0; k < 8; k++) {
-      final i = nodes[k];
-      for (var q = 0; q < 3; q++) {
-        x[i * 3 + q] += w[i] * dl * grad[k][q];
-      }
+      final a = k & 1 != 0 ? g : -g, b = k & 2 != 0 ? g : -g, d = k & 4 != 0 ? g : -g;
+      final n = nodes[k] * 3, f = w[nodes[k]] * dl;
+      x[n] += f * (a * cof[0] + b * cof[3] + d * cof[6]);
+      x[n + 1] += f * (a * cof[1] + b * cof[4] + d * cof[7]);
+      x[n + 2] += f * (a * cof[2] + b * cof[5] + d * cof[8]);
     }
   }
 
@@ -313,9 +347,9 @@ class HexCell implements Constraint {
         d2 += d * d;
       }
       final strain = (d2 >= 1.17549435e-38 ? math.sqrt(d2) : 0.0) * invL0[p] - 1;
-      final e = strain - r[p];
+      final e = strain - r[p], hold = _strength(r[p]);
       var next = r[p];
-      if (e.abs() > y.min) next += y.rate(dt) * (1 - y.min / e.abs()) * e;
+      if (e.abs() > hold) next += y.rate(dt) * (1 - hold / e.abs()) * e;
       r[p] = next.clamp(-y.max, y.max).toDouble();
     }
     final ev = volumeStrain - restVolume;
@@ -744,9 +778,31 @@ class Reach {
   factory Reach.of(List<int> quad, Float64List rest, List<double> off) =>
       Reach(quad, [for (final a in _axes(quad, rest)) a[0] * off[0] + a[1] * off[1] + a[2] * off[2]]);
 
+  static final Float64List _out = Float64List(3);
+
+  // The answer is overwritten by the next call.
   List<double> at(Float64List x) {
-    final m = _axes(quad, x);
-    return [for (var q = 0; q < 3; q++) offset[0] * m[0][q] + offset[1] * m[1][q] + offset[2] * m[2][q]];
+    final a = quad[0] * 3, b = quad[1] * 3, c = quad[2] * 3, d = quad[3] * 3;
+    var ux = x[c] + x[d] - x[a] - x[b],
+        uy = x[c + 1] + x[d + 1] - x[a + 1] - x[b + 1],
+        uz = x[c + 2] + x[d + 2] - x[a + 2] - x[b + 2];
+    final lu = 1 / math.max(math.sqrt(ux * ux + uy * uy + uz * uz), 1e-12);
+    ux *= lu;
+    uy *= lu;
+    uz *= lu;
+    final vx = x[b] + x[d] - x[a] - x[c],
+        vy = x[b + 1] + x[d + 1] - x[a + 1] - x[c + 1],
+        vz = x[b + 2] + x[d + 2] - x[a + 2] - x[c + 2];
+    var nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx;
+    final ln = 1 / math.max(math.sqrt(nx * nx + ny * ny + nz * nz), 1e-12);
+    nx *= ln;
+    ny *= ln;
+    nz *= ln;
+    final o = offset[0], p = offset[1], q = offset[2];
+    _out[0] = o * ux + p * (ny * uz - nz * uy) + q * nx;
+    _out[1] = o * uy + p * (nz * ux - nx * uz) + q * ny;
+    _out[2] = o * uz + p * (nx * uy - ny * ux) + q * nz;
+    return _out;
   }
 
   static List<List<double>> _axes(List<int> n, Float64List x) {
@@ -860,9 +916,8 @@ class Soft {
     x = Float64List.fromList(cage.rest);
     x0 = Float64List(n * 3);
     invMass = Float64List(n);
-    final nodeKg = cage.nodeMass.reduce((a, b) => a + b) / n;
     for (var i = 0; i < n; i++) {
-      invMass[i] = 1 / nodeKg;
+      invMass[i] = 1 / cage.nodeMass[i];
     }
     constraints.addAll(shell.where((c) => c.type < 2));
     _buildHex();
@@ -977,15 +1032,27 @@ class Soft {
     return Reach.of(face, cage.rest, off);
   }
 
-  // The outer skin meets the obstacle and the shell carries the push, so the plane is moved in by the reach.
-  (List<double>, Plane)? _meet(Obstacle o, ContactPoint cp, double margin) {
-    final at = blend(cp, x), out = cp.reach?.at(x);
-    if (out == null) {
-      final plane = o.planeFor(at[0], at[1], at[2], margin);
-      return plane == null ? null : (at, plane);
+  // Where each point is, then how far its outer skin reaches.
+  Float64List _where = Float64List(0);
+
+  void _locate() {
+    if (_where.length != points.length * 6) _where = Float64List(points.length * 6);
+    for (var i = 0; i < points.length; i++) {
+      final cp = points[i], at = _mix(cp, x, _mixed), out = cp.reach?.at(x), o = i * 6;
+      for (var q = 0; q < 3; q++) {
+        _where[o + q] = at[q];
+        _where[o + 3 + q] = out == null ? 0 : out[q];
+      }
     }
-    final b = o.planeFor(at[0] + out[0], at[1] + out[1], at[2] + out[2], margin);
-    return b == null ? null : (at, Plane(b.nx, b.ny, b.nz, b.d - out[0] * b.nx - out[1] * b.ny - out[2] * b.nz, b.mu));
+  }
+
+  // The outer skin meets the obstacle and the shell carries the push, so the plane is moved in by the reach.
+  Plane? _meet(Obstacle o, int point, double margin) {
+    final w = _where, i = point * 6, ox = w[i + 3], oy = w[i + 4], oz = w[i + 5];
+    final b = o.planeFor(w[i] + ox, w[i + 1] + oy, w[i + 2] + oz, margin);
+    return b == null || points[point].reach == null
+        ? b
+        : Plane(b.nx, b.ny, b.nz, b.d - ox * b.nx - oy * b.ny - oz * b.nz, b.mu);
   }
 
   List<ContactPoint> _facePoints(List<int> corners, double spacing) {
@@ -1020,7 +1087,11 @@ class Soft {
 
   int counts(int type) => constraints.where((c) => c.type == type).length;
 
-  List<double> blend(ContactPoint cp, Float64List arr) {
+  static final _mixed = Float64List(3), _speed = Float64List(3);
+
+  List<double> blend(ContactPoint cp, Float64List arr) => _mix(cp, arr, Float64List(3));
+
+  static Float64List _mix(ContactPoint cp, Float64List arr, Float64List out) {
     final nodes = cp.nodes, weights = cp.weights;
     var x = 0.0, y = 0.0, z = 0.0;
     for (var k = 0; k < nodes.length; k++) {
@@ -1029,7 +1100,10 @@ class Soft {
       y += w * arr[i + 1];
       z += w * arr[i + 2];
     }
-    return [x, y, z];
+    out[0] = x;
+    out[1] = y;
+    out[2] = z;
+    return out;
   }
 
   int substepCount(double dt, double partSpeed) {
@@ -1053,16 +1127,18 @@ class Soft {
       b.pose(x);
     }
     final hits = <Contact>[], owners = <Obstacle>[];
-    for (final cp in points) {
+    final touch = p.v('contact.touch');
+    _locate();
+    for (var i = 0; i < points.length; i++) {
       for (final o in obstacles) {
-        final met = _meet(o, cp, p.v('contact.touch'));
-        if (met == null) continue;
-        hits.add(Contact(cp, met.$2));
+        final plane = _meet(o, i, touch);
+        if (plane == null) continue;
+        hits.add(Contact(points[i], plane));
         owners.add(o);
       }
     }
     for (final o in obstacles) {
-      for (final (cp, plane, _) in o.corners(p.v('contact.touch'))) {
+      for (final (cp, plane, _) in o.corners(touch)) {
         hits.add(Contact(cp, plane));
         owners.add(o);
       }
@@ -1071,12 +1147,12 @@ class Soft {
     for (var it = 0; it < p.v('contact.velocityIterations').toInt() && hits.isNotEmpty; it++) {
       for (var i = 0; i < hits.length; i++) {
         final cp = hits[i].cp, b = hits[i].plane;
-        final u = blend(cp, v);
+        final u = _mix(cp, v, _speed);
         final total = math.max(0.0, push[i] - (u[0] * b.nx + u[1] * b.ny + u[2] * b.nz) / give(cp, b.nx, b.ny, b.nz)),
             dn = total - push[i];
         push[i] = total;
         kick(cp, v, dn * b.nx, dn * b.ny, dn * b.nz);
-        final w = blend(cp, v);
+        final w = _mix(cp, v, _speed);
         final vn = w[0] * b.nx + w[1] * b.ny + w[2] * b.nz;
         final sx = w[0] - vn * b.nx, sy = w[1] - vn * b.ny, sz = w[2] - vn * b.nz;
         final slip = math.sqrt(sx * sx + sy * sy + sz * sz);
@@ -1102,10 +1178,11 @@ class Soft {
   }
 
   // Speed gained per N s along the unit vector (x, y, z); blocks must be posed by [strike].
-  double give(ContactPoint cp, double x, double y, double z) => cp.block?.give(blend(cp, this.x), x, y, z) ?? cp.sum;
+  double give(ContactPoint cp, double x, double y, double z) =>
+      cp.block?.give(_mix(cp, this.x, _mixed), x, y, z) ?? cp.sum;
 
   void kick(ContactPoint cp, Float64List v, double x, double y, double z) {
-    if (cp.block case final b?) return b.push(this.x, v, blend(cp, this.x), x, y, z);
+    if (cp.block case final b?) return b.push(this.x, v, _mix(cp, this.x, _mixed), x, y, z);
     for (var j = 0; j < cp.nodes.length; j++) {
       final i = cp.nodes[j] * 3, s = cp.shares[j] * cp.sum;
       v[i] += s * x;
@@ -1188,10 +1265,12 @@ class Soft {
       owners.add(o);
     }
 
+    _locate();
     for (final o in obstacles) {
       final margin = p.v('contact.margin') + (pointSpeed + (o.mover?.speed ?? 0)) * dt;
-      for (final cp in points) {
-        if (_meet(o, cp, margin) case (final at, final plane)?) add(o, cp, at, plane);
+      for (var i = 0; i < points.length; i++) {
+        final plane = _meet(o, i, margin);
+        if (plane != null) add(o, points[i], _where.sublist(i * 6, i * 6 + 3), plane);
       }
       for (final (cp, plane, corner) in o.corners(margin)) {
         add(o, cp, corner, plane);
@@ -1290,33 +1369,51 @@ class Soft {
   }
 
   void _solveContact(Contact c) {
-    final cp = c.cp;
-    final p0 = blend(cp, x0);
-    final q0 = blend(cp, x);
-    final b = c.plane;
-    var pS = p0, qS = q0;
-    final d1 = b.dist(p0[0], p0[1], p0[2]);
-    if (d1 < 0) {
-      pS = [p0[0] - d1 * b.nx, p0[1] - d1 * b.ny, p0[2] - d1 * b.nz];
-      qS = [q0[0] - d1 * b.nx, q0[1] - d1 * b.ny, q0[2] - d1 * b.nz];
+    final cp = c.cp, b = c.plane, nodes = cp.nodes, weights = cp.weights;
+    final nx = b.nx, ny = b.ny, nz = b.nz;
+    var ax = 0.0, ay = 0.0, az = 0.0, bx = 0.0, by = 0.0, bz = 0.0;
+    for (var k = 0; k < nodes.length; k++) {
+      final i = nodes[k] * 3, w = weights[k];
+      ax += w * x0[i];
+      ay += w * x0[i + 1];
+      az += w * x0[i + 2];
+      bx += w * x[i];
+      by += w * x[i + 1];
+      bz += w * x[i + 2];
     }
-    var qF = qS;
-    final d2 = b.dist(qS[0], qS[1], qS[2]);
-    if (d2 < 0) {
-      final depth = -d2;
+    final before = nx * ax + ny * ay + nz * az - b.d, after = nx * bx + ny * by + nz * bz - b.d;
+    final sunk = before < 0 ? before : 0.0, depth = sunk - after;
+    if (sunk == 0 && depth <= 0) return;
+    // The start and the end both move out by [sunk]; what is still inside after that is the push.
+    var ex = -sunk * nx, ey = -sunk * ny, ez = -sunk * nz;
+    final sx = ex, sy = ey, sz = ez;
+    if (depth > 0) {
       c.lambda += depth / cp.sum;
-      final qN = [qS[0] + b.nx * depth, qS[1] + b.ny * depth, qS[2] + b.nz * depth];
-      var tx = qN[0] - pS[0], ty = qN[1] - pS[1], tz = qN[2] - pS[2];
-      final dn = tx * b.nx + ty * b.ny + tz * b.nz;
-      tx -= dn * b.nx;
-      ty -= dn * b.ny;
-      tz -= dn * b.nz;
-      final slip = math.sqrt(tx * tx + ty * ty + tz * tz);
-      final ratio = depth * b.mu / (slip + 1e-12);
-      final f = ratio < 1 ? ratio : 1.0;
-      qF = [qN[0] - tx * f, qN[1] - ty * f, qN[2] - tz * f];
+      ex += depth * nx;
+      ey += depth * ny;
+      ez += depth * nz;
+      var tx = bx + ex - ax - sx, ty = by + ey - ay - sy, tz = bz + ez - az - sz;
+      final along = tx * nx + ty * ny + tz * nz;
+      tx -= along * nx;
+      ty -= along * ny;
+      tz -= along * nz;
+      final f = math.min(1.0, depth * b.mu / (math.sqrt(tx * tx + ty * ty + tz * tz) + 1e-12));
+      ex -= tx * f;
+      ey -= ty * f;
+      ez -= tz * f;
     }
-    _place(c, p0, q0, pS, qF);
+    c.mx += (ex - sx) / cp.sum;
+    c.my += (ey - sy) / cp.sum;
+    c.mz += (ez - sz) / cp.sum;
+    for (var k = 0; k < nodes.length; k++) {
+      final i = nodes[k] * 3, h = cp.shares[k];
+      x0[i] += h * sx;
+      x0[i + 1] += h * sy;
+      x0[i + 2] += h * sz;
+      x[i] += h * ex;
+      x[i + 1] += h * ey;
+      x[i + 2] += h * ez;
+    }
   }
 
   // Node point against a body of finite weight. Both give way by their share; only the new pose turns.

@@ -274,6 +274,8 @@ async function boot(){
 
   if (PAINTS[hash.get('paint')]) paint = hash.get('paint'); if (hash.has('kmh')) $('kmh').value = hash.get('kmh'); lattice = hash.has('lattice'); orbit.on = !hash.has('chase'); if (hash.has('bare')) document.body.classList.add('bare');
   ui(names); await pick(names.includes(hash.get('car')) ? hash.get('car') : names[0]);
+  // All shaders build side by side, one after the other they take twice as long.
+  step(1/60); look(1/60); renderer.setRenderTarget(composer.renderTarget1); const built = renderer.compileAsync(scene, camera); renderer.setRenderTarget(null); await built;
   if (hash.has('still')) return still();
   // One hidden crash of each kind while loading: the first real one then finds its code and its shaders ready.
   walls.warm(lot.solids); for (const k of scars) k.warm();

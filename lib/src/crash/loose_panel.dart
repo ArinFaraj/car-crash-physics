@@ -13,6 +13,8 @@ class PartDrift {
   final Quat turn;
   const PartDrift(this.from, this.to, this.turn);
 
+  V3 at(V3 p) => to + turn.rotate(p - from);
+
   factory PartDrift.of(RigidFit f) {
     V3 v(List<double> a) => V3(a[0], a[1], a[2]);
     return PartDrift(v(f.restCentre), v(f.centre), Quat(f.quat[0], f.quat[1], f.quat[2], f.quat[3]).normalized);
@@ -32,7 +34,13 @@ class LoosePanel {
   double _still = 0;
 
   final PartDrift drift;
-  LoosePanel(this.name, this.mass, this.points, this.pos, this.rot, this.vel, this.spin, this.drift);
+
+  // The middle of the part in the frame of the car it fell from.
+  final V3 middle;
+  LoosePanel(this.name, this.mass, this.points, this.pos, this.rot, this.vel, this.spin, this.drift, this.middle);
+
+  /// Takes a point of the part as it was when it fell, in the frame of the car, to where it is in the world.
+  PartDrift get flown => PartDrift(middle, pos, rot);
 
   PartDrift get placed => PartDrift(drift.from, pos + rot.rotate(drift.to), rot * drift.turn);
 

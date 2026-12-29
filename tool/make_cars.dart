@@ -358,7 +358,7 @@ class _Plastic {
 }
 
 class _Body {
-  static const _across = 4, _along = 6, _up = 3;
+  static const _across = 4, _along = 10, _up = 3, _mirror = 5;
   final CarPlan c;
   late final double ground = -0.28 - c.radius, belly = ground + c.clearance, top = ground + c.height;
   late final double axleF = c.wheelbase / 2, axleR = -c.wheelbase / 2, wheelZ = -0.28;
@@ -396,8 +396,19 @@ class _Body {
 
   // Cell corner i takes the far side along the car with bit 2, the left side with bit 1 and the upper one with bit 0.
   void _cage() {
-    final from = rear - 0.03, to = front + 0.03;
-    final y = [from, from + (mirrorY - from) / 3, from + (mirrorY - from) * 2 / 3, mirrorY, (mirrorY + to) / 2, to];
+    final from = rear - 0.03, to = front + 0.03, wall = math.max(cowl, mirrorY + 0.3), last = axleR + 0.1;
+    final y = [
+      from,
+      (from + last) / 2,
+      last,
+      last + (mirrorY - last) / 3,
+      last + (mirrorY - last) * 2 / 3,
+      mirrorY,
+      wall,
+      wall + (to - wall) * 0.36,
+      wall + (to - wall) * 0.7,
+      to
+    ];
     final roof = [for (final at in y) _line(at) + 0.03];
     for (var i = 0; i < 400; i++) {
       final at = from + (to - from) * i / 399, k = math.min(y.lastIndexWhere((v) => v <= at + 1e-9), y.length - 2);
@@ -408,10 +419,10 @@ class _Body {
       }
     }
     for (var a = 0; a < _along; a++) {
-      final low = belly - 0.03, middle = a == 3 ? mirrorZ : low + (roof[a] - low) * 0.5;
+      final low = belly - 0.03, middle = a == _mirror ? mirrorZ : low + (roof[a] - low) * 0.5;
       for (var b = 0; b < _across; b++) {
         for (var up = 0; up < _up; up++) {
-          final wide = half + (a == 3 && up == 1 ? 0.24 : 0.04);
+          final wide = half + (a == _mirror && up == 1 ? 0.3 : 0.04);
           final x = [wide, half * 0.4, -half * 0.4, -wide][b];
           nodes.setAll(_node(a, b, up) * 3, [
             x,
@@ -512,7 +523,8 @@ class _Body {
         'cell': i,
         for (var k = 0; k < 8; k++) 'c$k': corners[k],
         'volume': _volume(corners),
-        'young': 15000000,
+        'young': 1e6 * _strength(a, b, up),
+        'density': _density(a, b, up),
         'nu': 0.0075,
         'zeta': 1,
         'yield': 0.01,
@@ -531,6 +543,16 @@ class _Body {
       'creep': ''
     });
   }
+
+  // The nose and the tail give way, the cabin holds. The engine sits low in the middle of the second cell behind the nose.
+  static bool _engine(int a, int b, int up) => a == 7 && b == 1 && up == 0;
+  static double _strength(int a, int b, int up) {
+    if (_engine(a, b, up)) return 99;
+    final along = const [13.0, 22.0, 90.0, 90.0, 90.0, 90.0, 45.0, 22.0, 13.0][a];
+    return along * (up == 1 ? 0.5 : 1) * (along > 50 && b != 1 ? 0.6 : 1);
+  }
+
+  static double _density(int a, int b, int up) => _engine(a, b, up) ? 5 : (up == 1 ? 0.5 : 1.2);
 
   double _volume(List<int> cell) {
     final x = cellCorners(cell, nodes);
@@ -644,7 +666,7 @@ class _Body {
       };
 
   late final List<_Sheet> _panels = [
-    _Sheet('bonnet', 3, 4, 20, 0, true, (u, v) {
+    _Sheet('bonnet', 4, 4, 20, 0, true, (u, v) {
       final y = _mix(cowl + 0.02, front - 0.05, u);
       return [_mix(0.8, -0.8, v) * half, y, _line(y)];
     }, const [(0.03, 0.08, 20000), (0.03, 0.92, 20000), (0.97, 0.5, 2000)]),
@@ -691,14 +713,14 @@ class _Body {
         row('q', [...q, size, ...stiff]);
         row('t', [...q, size, twist * math.sqrt(size), p.steel ? _Steel.twist : _Plastic.twist]);
       }
-      void fold(List<int> n, List<int> a, List<int> b) {
+      void fold(List<int> n, List<int> a, List<int> b, {double ease = 1}) {
         final rise = Fold(n, 1, 0, 1, const Yield(0, 1, 0)).measure(rest), edge = _long(_minus(at(n[3]), at(n[2])));
         if (rise.isNaN) return;
         row('f', [
           ...n,
           3 * edge * edge / (area(a) + area(b)),
           rise,
-          p.steel ? _Steel.fold : _Plastic.fold,
+          (p.steel ? _Steel.fold : _Plastic.fold) * ease,
           ...(p.steel ? _Steel.foldYield : _Plastic.foldYield)
         ]);
       }
@@ -707,8 +729,14 @@ class _Body {
         for (var j = 0; j < p.nv; j++) {
           final q = quads[i * p.nv + j];
           if (i + 1 < p.nu) {
-            fold([id(i, j), id(i, j + 1), id(i + 1, j), id(i + 1, j + 1), id(i + 2, j), id(i + 2, j + 1)], q,
-                quads[(i + 1) * p.nv + j]);
+            fold([
+              id(i, j),
+              id(i, j + 1),
+              id(i + 1, j),
+              id(i + 1, j + 1),
+              id(i + 2, j),
+              id(i + 2, j + 1)
+            ], q, quads[(i + 1) * p.nv + j], ease: p.name == 'bonnet' && i + 1 == p.nu ~/ 2 ? 30 : 1);
           }
           if (j + 1 < p.nv) {
             fold([id(i, j), id(i + 1, j), id(i, j + 1), id(i + 1, j + 1), id(i, j + 2), id(i + 1, j + 2)], q,
