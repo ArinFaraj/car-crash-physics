@@ -43,19 +43,21 @@ class Tables {
 
 class CarPlan {
   final String name, shape;
-  final double mass, length, width, height, clearance, wheelbase, radius, tyreWidth;
-  final double belt, cowl, screen, back, rearGlass, nose, tail, roofWidth;
+  final double mass, ahead, behind, width, height, clearance, wheelbase, radius, tyreWidth, track;
+  final double belt, cowl, screen, back, rearGlass, nose, tail, roofWidth, doorF, doorB, mirrorY, mirrorZ;
   final bool fourDoors, lid;
   final Map<String, Object> handling, detail;
   const CarPlan(this.name, this.shape,
       {required this.mass,
-      required this.length,
+      required this.ahead,
+      required this.behind,
       required this.width,
       required this.height,
       required this.clearance,
       required this.wheelbase,
       required this.radius,
       required this.tyreWidth,
+      required this.track,
       required this.belt,
       required this.cowl,
       required this.screen,
@@ -64,32 +66,43 @@ class CarPlan {
       required this.nose,
       required this.tail,
       required this.roofWidth,
+      required this.doorF,
+      required this.doorB,
+      required this.mirrorY,
+      required this.mirrorZ,
       required this.fourDoors,
       required this.lid,
       required this.handling,
       required this.detail});
 
-  double get track => width - tyreWidth - 0.08;
+  double get length => wheelbase + ahead + behind;
 }
 
-// The body numbers follow CAR_SHAPES in web/car_body.js, so what is drawn is what collides.
+// Sizes measured on the models in web/cars, so what is drawn is what collides. Heights stand above the ground, places
+// along the car count from the middle between the axles.
 const sedan = CarPlan('sedan', 'sedan',
-    mass: 1500,
-    length: 4.80,
-    width: 1.86,
-    height: 1.45,
-    clearance: 0.17,
-    wheelbase: 2.80,
-    radius: 0.33,
-    tyreWidth: 0.22,
-    belt: 0.64,
-    cowl: 0.50,
-    screen: 0.80,
-    back: -0.42,
-    rearGlass: 0.72,
-    nose: 0.50,
-    tail: 0.63,
-    roofWidth: 0.74,
+    mass: 1550,
+    ahead: 0.95,
+    behind: 1.23,
+    width: 1.92,
+    height: 1.49,
+    clearance: 0.2,
+    wheelbase: 2.92,
+    radius: 0.35,
+    tyreWidth: 0.23,
+    track: 1.65,
+    belt: 1.06,
+    cowl: 0.72,
+    screen: 0.16,
+    back: -1.95,
+    rearGlass: -1.1,
+    nose: 0.83,
+    tail: 1.05,
+    roofWidth: 0.72,
+    doorF: 0.83,
+    doorB: -0.27,
+    mirrorY: 0.38,
+    mirrorZ: 1.1,
     fourDoors: true,
     lid: true,
     handling: {
@@ -109,23 +122,29 @@ const sedan = CarPlan('sedan', 'sedan',
     });
 
 const hatch = CarPlan('hatch', 'compact',
-    mass: 1150,
-    length: 3.95,
-    width: 1.74,
-    height: 1.46,
-    clearance: 0.16,
-    wheelbase: 2.50,
-    radius: 0.31,
-    tyreWidth: 0.19,
-    belt: 0.61,
-    cowl: 0.38,
-    screen: 0.72,
-    back: -0.50,
-    rearGlass: 0.35,
-    nose: 0.50,
-    tail: 0.60,
-    roofWidth: 0.78,
-    fourDoors: false,
+    mass: 1250,
+    ahead: 0.84,
+    behind: 0.78,
+    width: 1.8,
+    height: 1.4,
+    clearance: 0.18,
+    wheelbase: 2.7,
+    radius: 0.345,
+    tyreWidth: 0.23,
+    track: 1.54,
+    belt: 0.97,
+    cowl: 1.0,
+    screen: 0.2,
+    back: -1.98,
+    rearGlass: -1.55,
+    nose: 0.8,
+    tail: 0.98,
+    roofWidth: 0.75,
+    doorF: 0.84,
+    doorB: -0.2,
+    mirrorY: 0.73,
+    mirrorZ: 1.0,
+    fourDoors: true,
     lid: false,
     handling: {
       'torque_nm': 190,
@@ -145,21 +164,27 @@ const hatch = CarPlan('hatch', 'compact',
 
 const suv = CarPlan('suv', 'suv',
     mass: 2150,
-    length: 4.90,
-    width: 1.96,
-    height: 1.80,
-    clearance: 0.23,
-    wheelbase: 2.90,
-    radius: 0.38,
+    ahead: 0.86,
+    behind: 1.0,
+    width: 1.95,
+    height: 1.62,
+    clearance: 0.29,
+    wheelbase: 2.96,
+    radius: 0.4,
     tyreWidth: 0.26,
-    belt: 0.60,
-    cowl: 0.50,
-    screen: 0.62,
-    back: -0.78,
-    rearGlass: 0.25,
-    nose: 0.52,
-    tail: 0.58,
-    roofWidth: 0.80,
+    track: 1.68,
+    belt: 1.11,
+    cowl: 0.98,
+    screen: 0.2,
+    back: -2.3,
+    rearGlass: -1.9,
+    nose: 0.95,
+    tail: 1.1,
+    roofWidth: 0.74,
+    doorF: 0.83,
+    doorB: -0.23,
+    mirrorY: 0.68,
+    mirrorZ: 1.13,
     fourDoors: true,
     lid: false,
     handling: {
@@ -336,17 +361,11 @@ class _Body {
   static const _across = 4, _along = 6, _up = 3;
   final CarPlan c;
   late final double ground = -0.28 - c.radius, belly = ground + c.clearance, top = ground + c.height;
-  late final double half = c.width / 2, front = c.length / 2, rear = -c.length / 2;
   late final double axleF = c.wheelbase / 2, axleR = -c.wheelbase / 2, wheelZ = -0.28;
-  late final double belt = ground + c.height * c.belt,
-      nose = ground + c.height * c.nose,
-      tail = ground + c.height * c.tail;
-  late final double cowl = axleF - c.cowl, roofF = cowl - c.screen, deck = math.max(rear + 0.12, axleR + c.back);
-  late final double roofB = math.min(roofF - 0.5, deck + c.rearGlass);
-  late final double doorF = math.min(cowl - 0.12, axleF - c.radius * 1.14 - 0.1);
-  late final double doorB =
-      c.fourDoors ? (doorF + axleR + c.radius * 1.14) / 2 : math.max(axleR + c.radius * 1.14 + 0.05, doorF - 1.35);
-  late final double mirrorY = cowl - 0.42, mirrorZ = belt + 0.06;
+  late final double half = c.width / 2, front = axleF + c.ahead, rear = axleR - c.behind;
+  late final double belt = ground + c.belt, nose = ground + c.nose, tail = ground + c.tail;
+  late final double cowl = c.cowl, roofF = c.screen, deck = c.back, roofB = c.rearGlass;
+  late final double doorF = c.doorF, doorB = c.doorB, mirrorY = c.mirrorY, mirrorZ = ground + c.mirrorZ;
   final Float64List nodes = Float64List(_across * _along * _up * 3);
   final List<List<int>> cells = [];
   late final double Function(double) _line = _through([

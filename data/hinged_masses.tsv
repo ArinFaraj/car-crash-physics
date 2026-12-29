@@ -1,4 +1,4 @@
 vehicle	door_front	door_rear	bonnet	boot
 sedan	28	24	20	18
-hatch	28		20	18
+hatch	28	24	20	18
 suv	28	24	20	18

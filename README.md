@@ -4,7 +4,8 @@ Car handling and soft body crash damage in plain Dart, with a demo in the browse
 good, bonnets and bumpers hang on pins that tear, glass cracks and breaks, and the driving model runs on the same car.
 No dependencies, no engine needed.
 
-The three cars in `data/` (sedan, hatch, suv) are made up and come from `tool/make_cars.dart`.
+The three cars (sedan, hatch, suv) are made up. A program that draws cars from rules made the models in `web/cars`, and
+`tool/make_cars.dart` writes the tables in `data/` that give them their shape, weight and engine.
 
 ![Four crashes in the demo](docs/demo.jpg)
 
@@ -19,9 +20,10 @@ dart pub get
 dart run tool/build_web.dart
 ```
 
-Then open `web/index.html` in a browser. Drive with W A S D or a gamepad, or press 1 to 9 for a set crash at the speed on
-the slider. F repairs, R resets, T is slow motion, V orbits the camera. Settings also work in the address:
-`index.html#car=suv&test=pole&kmh=80`. `web/look.html` shows only the paint, light and glass shading.
+Then serve the folder `web` with any static file server, for example `npx serve web`. A page opened straight from the disk
+may not load its models. Drive with W A S D or a gamepad, or press 1 to 9 for a set crash at the speed on the slider. F
+repairs, R resets, T is slow motion, V switches the camera, L shows the lattice. Settings also work in the address:
+`index.html#car=suv&test=pole&kmh=80&paint=blue`.
 
 ```
 dart run bin/crash.dart suv offset angle 60 100    # crash tests as a table
@@ -67,7 +69,7 @@ Only want the driving? Use `Car` without `Wreck`: call `car.step(1 / 120)`.
 | `lib/src/drive` | tyres, suspension, engine, gearbox, differentials, brakes, player steering, chase camera |
 | `lib/src/damage` | the soft lattice and its solver, dents, panels on pins, glass, wheels, engine damage |
 | `lib/src/crash` | joins both: contacts with walls, posts, the ground and other cars, loose parts, the test lot |
-| `web` | the demo page, the car body it draws and its shading |
+| `web` | the demo page in three.js: `car.js` ties a model to the lattice and bends it, `effects.js` and `scars.js` do glass, debris and scratches |
 | `docs/how-it-works.md` | what happens in a crash, step by step |
 | `docs/data.md` | the tables a car needs, for adding your own |
 
@@ -83,4 +85,9 @@ Values you may want to change are named in `lib/src/drive/tuning.dart` and `lib/
   tables.
 - Tyres stay solid while the body bends.
 - A side hit on a post at 180 km/h folds the car too far.
-- No sound, dust or cracked mirror glass.
+- No sound and no cracked mirror glass.
+
+## Credits
+
+Sky (Wide Street 01), asphalt and concrete pictures in `web/sky` and `web/tex` are from [Poly Haven](https://polyhaven.com),
+CC0. The page loads [three.js](https://threejs.org) from a CDN.

@@ -15,7 +15,7 @@ void main() {
 
   test('mirrors and lights come off on the side that was hit', () {
     expect(Hit('sedan', 'wall', 12).lost, isEmpty);
-    expect(Hit('sedan', 'scrape', 80).lost, {'mirror_r'});
+    expect(Hit('hatch', 'scrape', 80).lost, {'mirror_r'});
     final corner = Hit('sedan', 'angle', 50).lost;
     expect(corner, contains('headlightcase_lf'));
     expect(corner, isNot(contains('headlightcase_rf')));

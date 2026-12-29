@@ -3,95 +3,62 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Crash lot</title>
+<title>Car crash physics</title>
+<meta name="description" content="Drive a car into a wall in the browser. The body bends, glass breaks and parts come off.">
 <style>
-:root {
-  --bg: #15171a; --panel: #1d2024; --line: #2c3036; --text: #d9dde2; --muted: #8a919a;
-  --accent: #5fb0ff; --warn: #ffb347; --bad: #ff6b6b; --good: #7bd88f; --ground: #24272b;
-  --grid: #2e3238; --car: #cfd6de; --skid: rgba(10,10,12,0.55);
-}
+:root { --ink: #f3efe8; --soft: rgba(243,239,232,.66); --line: rgba(243,239,232,.18); --back: rgba(18,18,20,.62); --hot: #f08a4b; }
 * { box-sizing: border-box; }
-html, body { margin: 0; height: 100%; background: var(--bg); color: var(--text);
-  font: 13px/1.4 system-ui, -apple-system, "Segoe UI", sans-serif; overflow: hidden; }
-#wrap { display: flex; height: 100%; }
-#view { flex: 1; position: relative; min-width: 0; }
-canvas#c { width: 100%; height: 100%; display: block; }
-#side { width: 330px; background: var(--panel); border-left: 1px solid var(--line); overflow-y: auto; padding: 12px; }
-h2 { font-size: 12px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); margin: 14px 0 6px; }
-select, input[type=number] { background: var(--bg); color: var(--text); border: 1px solid var(--line); border-radius: 4px; padding: 3px 5px; font: inherit; }
-select { width: 100%; }
-table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
-td { padding: 2px 4px; border-bottom: 1px solid var(--line); }
-td.n { text-align: right; }
-.hud { position: absolute; left: 12px; bottom: 12px; display: flex; gap: 12px; align-items: flex-end; pointer-events: none; }
-.big { font-size: 42px; font-weight: 600; font-variant-numeric: tabular-nums; line-height: 1; }
-.unit { color: var(--muted); font-size: 12px; }
-.gear { font-size: 28px; font-weight: 600; padding: 4px 10px; border: 1px solid var(--line); border-radius: 6px; background: rgba(0,0,0,.35); }
-.help { position: absolute; left: 12px; top: 10px; color: var(--muted); font-size: 12px; pointer-events: none; }
-.a { display: grid; grid-template-columns: 1fr 70px; gap: 4px; align-items: center; margin: 3px 0; }
-.a span { font-size: 12px; }
-.a small { grid-column: 1 / -1; color: var(--muted); font-size: 11px; margin-top: -2px; }
-label.t { display: flex; gap: 6px; align-items: center; margin: 4px 0; }
-button { background: var(--bg); color: var(--text); border: 1px solid var(--line); border-radius: 4px; padding: 4px 10px; font: inherit; cursor: pointer; }
-.good { color: var(--good); } .warn { color: var(--warn); } .bad { color: var(--bad); }
-@media (max-width: 760px) { #wrap { flex-direction: column; } #side { width: 100%; height: 45%; border-left: 0; border-top: 1px solid var(--line); } }
-.tests { display: grid; grid-template-columns: repeat(3, 1fr); gap: 4px; }
-.speed { display: grid; grid-template-columns: 1fr 70px; gap: 8px; align-items: center; margin: 6px 0; font-variant-numeric: tabular-nums; }
-.row { display: grid; grid-template-columns: 1fr 90px 44px; gap: 4px; align-items: center; margin: 2px 0; font-size: 12px; }
-.row.wide { grid-template-columns: 1fr 140px; }
-.val { color: var(--muted); text-align: right; }
-.row input[type=range] { width: 100%; }
-.btns { display: flex; gap: 4px; flex-wrap: wrap; margin: 4px 0; }
-.note, #lstate { color: var(--muted); font-size: 11px; white-space: pre-line; }
-#panel summary { cursor: pointer; }
-#status { position: absolute; right: 12px; top: 10px; color: var(--muted); font-size: 12px; white-space: pre; text-align: right; pointer-events: none; }
-#status.err { color: var(--bad); background: rgba(0,0,0,.8); padding: 6px; text-align: left; }
-.help { text-shadow: 0 1px 2px #000; color: var(--text); }
+html, body { margin: 0; height: 100%; background: #101113; color: var(--ink); font: 13px/1.4 system-ui, sans-serif; overflow: hidden; }
+canvas { position: fixed; inset: 0; width: 100vw; height: 100vh; display: block; touch-action: none; }
+#ui { position: fixed; left: 16px; top: 16px; width: 244px; padding: 12px; background: var(--back); backdrop-filter: blur(10px); border: 1px solid var(--line); border-radius: 10px; }
+h2 { font-size: 12px; font-weight: 600; margin: 12px 0 6px; color: var(--soft); }
+h2:first-child { margin-top: 0; }
+.three { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 6px; }
+button { font: inherit; color: inherit; background: rgba(255,255,255,.07); border: 1px solid var(--line); border-radius: 7px; padding: 6px 4px; cursor: pointer; }
+button:hover { background: rgba(255,255,255,.15); }
+button:focus-visible, input:focus-visible { outline: 2px solid var(--hot); outline-offset: 1px; }
+button.on { border-color: var(--hot); background: rgba(240,138,75,.18); }
+.row { display: flex; align-items: center; justify-content: space-between; gap: 6px; margin-top: 10px; }
+.row button { flex: 1; }
+.row input[type=range] { flex: 1; min-width: 0; accent-color: var(--hot); }
+.num { font-variant-numeric: tabular-nums; color: var(--soft); min-width: 58px; text-align: right; }
+.paint { display: flex; gap: 5px; }
+.paint button { flex: none; width: 22px; height: 22px; padding: 0; border-radius: 50%; }
+dl { display: grid; grid-template-columns: 1fr auto; gap: 2px 8px; margin: 0; font-variant-numeric: tabular-nums; }
+dt { color: var(--soft); }
+dd { margin: 0; text-align: right; }
+#speed { position: fixed; right: 28px; bottom: 20px; text-align: right; font-variant-numeric: tabular-nums; text-shadow: 0 1px 6px rgba(0,0,0,.6); }
+#speed b { font-size: 44px; font-weight: 650; line-height: 1; }
+#keys { position: fixed; left: 16px; bottom: 14px; right: 180px; text-shadow: 0 1px 4px #000; font-size: 12px; }
+#keys a { color: inherit; }
+#note { position: fixed; inset: 0; display: grid; place-items: center; background: #101113; color: var(--soft); white-space: pre-wrap; padding: 30px; }
+.bare #ui, .bare #speed, .bare #keys { display: none; }
+@media (max-width: 700px), (max-height: 560px) { #ui { left: 8px; top: 8px; width: 210px; padding: 8px; } #damage, #keys { display: none; } }
 </style>
+<script type="importmap">{"imports": {
+  "three": "https://cdn.jsdelivr.net/npm/three@0.188.0/build/three.module.min.js",
+  "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.188.0/examples/jsm/"
+}}</script>
 </head>
 <body>
-<div id="wrap">
-  <div id="view">
-    <canvas id="c"></canvas>
-    <div class="help">W A S D or arrows drive, Space handbrake, F repair, R reset, 1 to 9 crash tests, T slow motion, V orbit camera (drag), C chase distance, Q E look. Gamepad works.</div>
-    <div id="status"></div>
-    <div class="hud">
-      <div><div class="big" id="spd">0</div><div class="unit">km/h</div></div>
-      <div class="gear" id="gear">1</div>
-      <canvas id="gg" width="150" height="150"></canvas>
-      <canvas id="tach" width="220" height="150"></canvas>
-    </div>
-  </div>
-  <div id="side">
-    <h2>Car</h2>
-    <select id="car"></select>
-    <div style="margin-top:6px"><button id="repair">Repair</button> <button id="reset">Reset</button></div>
-    <h2>Crash tests</h2>
-    <div class="speed"><input type="range" id="kmh" min="10" max="200" step="1" value="78" aria-label="Test speed"><span id="kmhv"></span></div>
-    <div class="tests" id="tests"></div>
-    <label class="t"><input type="checkbox" id="slow"> Slow motion (1/8)</label>
-    <label class="t"><input type="checkbox" id="orbit"> Orbit camera (drag, wheel zooms)</label>
-    <label class="t"><input type="checkbox" id="clear"> Hide the obstacles (they still hit)</label>
-    <label class="t"><input type="checkbox" id="cage"> Show the lattice only</label>
-    <h2>Damage</h2>
-    <table id="dmg"></table>
-    <h2>Driver</h2>
-    <label class="t"><input type="checkbox" id="assist" checked> Steer range shrinks with speed</label>
-    <h2>Render settings</h2>
-    <div id="panel"></div>
-  </div>
+<canvas id="c"></canvas>
+<div id="ui">
+  <h2>Car</h2>
+  <div class="three" id="cars"></div>
+  <div class="row"><span>Paint</span><span class="paint" id="paint"></span></div>
+  <h2>Crash tests</h2>
+  <div class="three" id="tests"></div>
+  <div class="row"><input type="range" id="kmh" min="10" max="200" value="70" aria-label="Test speed"><span class="num" id="kmhv"></span></div>
+  <div class="row"><button id="repair">Repair</button><button id="reset">Reset</button><button id="slow">Slow</button><button id="lattice">Lattice</button></div>
+  <div id="damage"><h2>Damage</h2><dl id="told"></dl></div>
 </div>
+<div id="speed"><b id="spd">0</b><br><span id="gear"></span></div>
+<div id="keys">WASD or gamepad to drive, Space handbrake, drag to look around, V chase camera, 1 to 9 crash tests, F repair, R reset, T slow motion, L lattice, H hide this. <a href="https://github.com/ArinFaraj/car-crash-physics">Source</a></div>
+<div id="note">Loading...</div>
 <script src="data.js"></script>
 <script src="damage_data.js"></script>
-<script>
-window.simReady = function () { window.simReady = true; };
-</script>
+<script>window.simReady = () => { window.simIsReady = true; };</script>
 <script src="sim.js"></script>
-<script src="crash.js"></script>
-<script src="look.js"></script>
-<script src="car_body.js"></script>
-<script>
-if (window.simReady) CRASH.boot(); else window.simReady = CRASH.boot;
-</script>
+<script type="module" src="main.js"></script>
 </body>
 </html>

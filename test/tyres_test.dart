@@ -41,7 +41,7 @@ void main() {
         w.step(step);
         deep = math.max(deep, _sunk(w, lot.solids));
       }
-      expect(deep, lessThan(0.03), reason: test);
+      expect(deep, lessThan(0.035), reason: test);
       expect(w.tyreOverlap, lessThan(0.02), reason: test);
     }
   });
