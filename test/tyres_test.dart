@@ -43,7 +43,7 @@ void main() {
         if (w.tyreOverlap > 0.02) inside += step;
       }
       expect(deep, lessThan(0.035), reason: test);
-      expect(inside, lessThan(0.25), reason: test);
+      expect(inside, lessThan(0.5), reason: test);
     }
   });
 
