@@ -290,9 +290,7 @@ class HexCell implements Constraint {
   // front of a cell out through its back.
   static const _thinnest = 0.1;
 
-  void endStop(Soft s) {
-    if (!rigid) _solveVolume(s.x, s.invMass, 0, stopOnly: true);
-  }
+  void endStop(Soft s) => _solveVolume(s.x, s.invMass, 0, stopOnly: true);
 
   void _solveVolume(Float64List x, Float64List w, double invH2, {bool stopOnly = false}) {
     final j = _j, cof = _cof;
@@ -975,6 +973,7 @@ class Soft {
     constraints.removeWhere(blocks.contains);
     blocks.clear();
     if (held.isNotEmpty) {
+      _thicken(cells);
       for (final cell in cells) {
         cell.rigid |= cell.nodes.where(held.contains).length >= 7;
       }
@@ -997,6 +996,14 @@ class Soft {
       constraints.addAll(blocks);
     }
     points.forEach(settle);
+  }
+
+  void _thicken(List<HexCell> cells) {
+    for (var pass = 0; pass < 3; pass++) {
+      for (final c in cells) {
+        c.endStop(this);
+      }
+    }
   }
 
   void use(Iterable<ContactPoint> now) {
@@ -1243,11 +1250,7 @@ class Soft {
         t.aim((s + 1) / n);
       }
       stats.iterations += _solve(contacts, invH2);
-      for (var pass = 0; pass < 3; pass++) {
-        for (final c in cells) {
-          c.endStop(this);
-        }
-      }
+      _thicken(cells);
       if (!isSet) {
         for (final c in constraints) {
           c.plastic(this, h);
