@@ -22,7 +22,7 @@ class PartDrift {
 }
 
 class LoosePanel {
-  static const _friction = 0.6, _rest = 0.05, _settle = 0.5;
+  static const _friction = 0.6, _rest = 0.05, _settle = 0.5, _slow = 0.4, _damping = 8.0;
 
   final String name;
   final double mass;
@@ -94,8 +94,12 @@ class LoosePanel {
     solveCrash(body, contacts, dt, 0);
     vel = body.vel;
     spin = body.angVel;
+    if (contacts.isNotEmpty && vel.len < _slow && spin.len < 4 * _slow) {
+      vel = vel * (1 - _damping * dt);
+      spin = spin * (1 - _damping * dt);
+    }
     pos = pos + vel * dt + body.move;
     rot = rot.integrate(spin, dt).integrate(body.turn, 1);
-    _still = contacts.isNotEmpty && vel.len < _rest && spin.len < 4 * _rest ? _still + dt : 0;
+    _still = vel.len < _rest && spin.len < 6 * _rest ? _still + dt : 0;
   }
 }

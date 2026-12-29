@@ -25,13 +25,15 @@ engine and gearbox, brakes, then the spin of the wheels together with their grip
    cut into substeps by speed, and each substep solves cells, folds and contacts in a few passes (XPBD).
 3. A cell pushed past its yield point gives way at a fixed force and keeps the new shape. That force is capped inside
    the solver pass, so a car crushes at the same force at any speed. A cell that has lost a third of its length packs
-   solid and pushes back harder.
+   solid and pushes back harder, and it never loses the last tenth of its volume.
 4. The collision mesh is tied to the cells, so a bent car also collides with its bent shape. Its deepest points against
    walls, posts, the ground and other cars become the contacts.
 5. The nodes carry the mass of the car. Their mean motion and spin give the motion of the whole car after the hit.
 
 Strength differs along the car: soft nose and tail, a stiff cabin, and a hard, heavy cell where the engine sits. The nose
 folds first and the cabin mostly keeps its shape. Into a wall at 56 km/h the sedan crushes about 0.6 m in 90 ms.
+
+A mount that is pressed down folds the arm of its wheel, so the crash cannot jam a tyre into the road and throw the car up.
 
 Two cars that meet share one list of contacts. Each solves its own side, then both get the mean of the two pushes, so no
 momentum is lost.
@@ -56,7 +58,9 @@ its neighbours, and the page blends four of them for each vertex of the model. V
 - **Bonnet, wings and bumpers** are thin lattices of their own, held to the body by pins. A pin wears with each push and
   breaks when it is used up. A part that lost all pins falls off in its bent shape. Steel does not flap: a part moves as
   one stiff piece, and only a push that bends it fast enough changes its shape. Once the body stops folding the part sets
-  hard and keeps its dents, until something hits it again.
+  hard and keeps its dents, until something hits it again. Its pins then hold it where it ended up, a pin pulled out too
+  far counts as torn, and a part that stays wedged in a tyre is dented or torn off. A part that comes off keeps a speed
+  between the one the car had before the hit and the one it has now.
 - **Doors and lids** can lose their latch in a hit and then swing on their hinge. Air pushes a door shut and a bonnet
   open.
 - **Glass**: a pane cracks or breaks when its frame bends, when something hits it, and the windscreen also when the car

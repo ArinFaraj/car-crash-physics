@@ -41,7 +41,7 @@ class _FixedSolid extends dmg.Obstacle {
     final n = pose.rot.unrotate(f.normal);
     final lift = cut ? wreck._lift(solid, z) * n.z : 0.0;
     final d = f.distance(pose.pos + off) + lift;
-    if (d >= margin || d < -Wreck._deepest && !solid.round) return null;
+    if (d >= margin || d < -Wreck._deepestWall && !solid.round) return null;
     return dmg.Plane(n.x, n.y, n.z, f.offset - f.normal.dot(pose.pos) + n.dot(wreck.car.com) - lift, friction);
   }
 }
@@ -135,7 +135,8 @@ class _CarObstacle extends dmg.Obstacle {
 
   late final V3 _normal = CarShape.normals[side];
 
-  // One contact list serves both cars, so the other car's corners count too.
+  // One contact list serves both cars, so the other car's corners count too. The point that takes the push lies beside
+  // the corner, so its plane starts from the gap at the corner and not from the corner itself.
   @override
   Iterable<(dmg.ContactPoint, dmg.Plane, List<double>)> corners(double margin) sync* {
     final turn = _turn, n = -CarShape.normals[ownSide];
@@ -145,7 +146,9 @@ class _CarObstacle extends dmg.Obstacle {
       final p = centre + turn.rotate(V3(l[0], l[1], l[2]) - other.car.com);
       final d = own.distance(ownSide, p);
       if (d == null || d >= margin || d < -Wreck._deepest) continue;
-      yield (self._pointAt(p, self.soft.x), dmg.Plane(n.x, n.y, n.z, n.dot(p), _friction), [p.x, p.y, p.z]);
+      final mine = self._pointAt(p, self.soft.x), c = self.soft.blend(mine, self.soft.x);
+      final face = n.x * c[0] + n.y * c[1] + n.z * c[2] - math.max(0, d), at = p + n * (face - n.dot(p));
+      yield (mine, dmg.Plane(n.x, n.y, n.z, face, _friction), [at.x, at.y, at.z]);
     }
   }
 
@@ -203,9 +206,10 @@ class Wreck {
   static const _frameDt = 1 / 30;
   // Rigid again 0.4 s after the last push of a hard contact, or 0.5 s after the last one that changed the speed of a
   // node by more than 5 m/s, whichever comes first.
-  static const touchHold = 0.4, kickHold = 0.5, kickSpeed = 5.0;
+  // Leaning on something changes the speed of a node by less than [leanSpeed] and is no push.
+  static const touchHold = 0.4, kickHold = 0.5, kickSpeed = 5.0, leanSpeed = 0.3;
   static const _pointSpacing = 0.22;
-  static const _deepest = 0.2;
+  static const _deepest = 0.2, _deepestWall = 0.45;
   static const _foldShare = 0.5;
   static const _sleepAfter = 1.0;
 
@@ -430,6 +434,10 @@ class Wreck {
     return PartDrift.of(dmg.fitToRest(corners(cage.rest), corners(soft.x), List.filled(8, 1)));
   }
 
+  // A mount pressed down further than this (m) folds the arm. Else the crash would jam the tyre into the road and the
+  // bump stop would throw the car up.
+  static const _armGives = 0.04;
+
   V3 mountShift(int wheel) {
     final b = _mounts[wheel];
     V3 at(List<double> x) {
@@ -610,7 +618,7 @@ class Wreck {
     picker.start(soft.x, _apart);
     final margin = params.v('contact.margin') + (car.vel.len + _reach * car.angVel.len) * dt;
     for (final s in _near) {
-      picker.add(margin, _deepest, (x, y, z) {
+      picker.add(margin, _deepestWall, (x, y, z) {
         final at = car.pos + car.rot.rotate(V3(x, y, z) - car.com), f = s.face(at);
         return f.distance(at) + _lift(s, z) * car.up.dot(f.normal);
       }, any: s.round);
@@ -737,7 +745,7 @@ class Wreck {
       final x = _nodeVel[i] - _unhit[i], y = _nodeVel[i + 1] - _unhit[i + 1], z = _nodeVel[i + 2] - _unhit[i + 2];
       most = math.max(most, x * x + y * y + z * z);
     }
-    if (most > 0) _sinceTouch = 0;
+    if (most > leanSpeed * leanSpeed) _sinceTouch = 0;
     if (most > kickSpeed * kickSpeed) _sinceKick = 0;
   }
 
@@ -898,7 +906,8 @@ class Wreck {
       _sway.fillRange(0, _sway.length, 0);
     }
     for (final (i, w) in car.wheels.indexed) {
-      w.bend = mountShift(i);
+      final shift = mountShift(i);
+      w.bend = V3(shift.x, shift.y, math.max(shift.z, -_armGives));
     }
     revision++;
   }
@@ -934,8 +943,26 @@ class Wreck {
   // Panels fold while the nodes of the body move this fast (m/s).
   static const _folds = 0.5;
 
-  // A tyre dents a part it sits in at this speed (m/s).
-  static const _dents = 0.5;
+  // A tyre dents a part it sits in at this speed (m/s). A part that has set is pushed aside instead, and is dented only
+  // when it stays wedged: this deep (m) for this long (s). On its last pin, or wedged up to the limit, it is torn off.
+  static const _dents = 2.0, _dentsSet = 0.5, _wedged = 0.015, _patience = 0.3, _limit = 0.8;
+  final Map<dmg.Panel, double> _wedge = {};
+
+  // Pins pull a part back much harder than metal could push it. A part moves somewhere between the speed the car had
+  // before the hit and the one it has now, give or take this much (m/s), and turns no faster than this (rad/s).
+  static const _yank = 4.0, _whirl = 12.0, _forget = 0.15;
+  late V3 _carried = car.vel;
+
+  void _tame(dmg.Panel p) {
+    final m = p.soft.motion(p.vel), turn = _from.rot;
+    final arm = turn.rotate(V3(m.centre[0], m.centre[1], m.centre[2]) - car.com);
+    final now = turn.unrotate(car.vel + car.angVel.cross(arm)), back = turn.unrotate(_carried - car.vel);
+    final u = V3(m.velocity[0], m.velocity[1], m.velocity[2]);
+    final part = back.len < 1e-6 ? 0.0 : clamp((u - now).dot(back) / back.dot(back), 0, 1), near = now + back * part;
+    final off = u - near;
+    p.steer((off.len > _yank ? near + off.norm * _yank : u).xyz, _whirl);
+  }
+
   double get _fastestSway {
     var most = 0.0;
     for (var i = 0; i < _sway.length; i += 3) {
@@ -957,9 +984,16 @@ class Wreck {
       }
       final tyres = _ownTyres(p).toList();
       p.step(dt, car.vel.len, near.followedBy(tyres), from, to, folding: folds);
-      for (final t in tyres) {
-        _dent(p, t, _dents * dt);
+      final stuck =
+          _wedge[p] = !folds && tyres.any((t) => _inTyre(p, p.soft.x, t) > _wedged) ? (_wedge[p] ?? 0) + dt : 0.0;
+      if (stuck > (p.held == 1 ? _patience : _limit)) {
+        p.tearOff();
+      } else if (folds || stuck > _patience) {
+        for (final t in tyres) {
+          _dent(p, t, (folds ? _dents : _dentsSet) * dt);
+        }
       }
+      _tame(p);
       final v = p.soft.motion(p.vel).velocity;
       final slip = V3(v[0], v[1], v[2]) - body;
       p.chafe(dt, slip.dot(slip));
@@ -1141,6 +1175,7 @@ class Wreck {
         s.settle();
       }
     }
+    _carried = _carried + (car.vel - _carried) * math.min(1, dt / _forget);
     _still = car.vel.len < 0.05 && car.angVel.len < 0.05 ? _still + dt : 0;
     _hinges((car.vel - _before) * (1 / dt), dt);
     _runEngine(dt);
@@ -1206,7 +1241,7 @@ class Wreck {
         w.lastHitSpeed = closing;
         w.peakHitSpeed = math.max(w.peakHitSpeed, closing);
         w.hitNormal = n;
-        if (w._yields(identical(w, a) ? b : a)) w._wake();
+        if (closing >= dmg.softClosingSpeed && w._yields(identical(w, a) ? b : a)) w._wake();
       }
       unsinkPairs(contacts, dt);
       a.car.takeCrashBody(ba);
@@ -1267,7 +1302,7 @@ class Wreck {
         final f = s.faceAlong(normal, car.pos + t.offset);
         if (f == null) continue;
         final gap = f.distance(car.pos + t.offset) + _lift(s, t.local.z) * car.up.dot(normal);
-        if (gap < -_deepest && !s.round) continue;
+        if (gap < -_deepestWall && !s.round) continue;
         contacts.add(CrashContact(t.offset, Wall(normal, f.offset, friction: s.friction), -gap));
         sources.add((s, t.point));
       }
@@ -1328,7 +1363,7 @@ class Wreck {
                 final off = car.rot.rotate(V3(at[0], at[1], at[2]) - car.com), face = s.face(car.pos + off);
                 return (s, cp, off, face, face.distance(car.pos + off));
               }()
-      ].where((h) => h.$5 < margin && (h.$5 > -_deepest || h.$1.round || h.$2.part.isEmpty)).toList();
+      ].where((h) => h.$5 < margin && (h.$5 > -_deepestWall || h.$1.round || h.$2.part.isEmpty)).toList();
 
   List<(Solid, dmg.ContactPoint, CrashContact)> _hardContacts(double dt) => [
         for (final (s, cp, off, face, gap) in _hardSpots(double.infinity))
@@ -1438,7 +1473,7 @@ class Wreck {
   double _breakIn = double.infinity;
 
   void _feelStop() {
-    _paces.add(car.vel.len);
+    _paces.add(car.vel.dot(car.forward));
     if (_paces.length <= 3) return;
     if (_breakIn == double.infinity && _paces.removeAt(0) - _paces.last > params.v('glass.stop.loss')) {
       _breakIn = params.v('glass.stop.delay');

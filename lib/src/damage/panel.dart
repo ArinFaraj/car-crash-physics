@@ -168,6 +168,7 @@ class SheetPin implements Tie {
   final Float64List _own = Float64List(12), _held = Float64List(12), _corners = Float64List(24);
   late final double _k, _inertia;
   late Float64List _from, _to;
+  Float64List? _seat;
 
   SheetPin(this.record, this.cell, Float64List rest, Float64List invMass) : wear = Pin(record.strength, record.floor) {
     var k = 0.0;
@@ -212,8 +213,36 @@ class SheetPin implements Tie {
     final f = record.frame;
     final u = [f[3], f[7], f[11]];
     _frame(_corners, const [0, 1, 2, 3, 4, 5, 6, 7], u, [f[0], f[1], f[2], f[4], f[5], f[6], f[8], f[9], f[10]], _held);
+    if (_seat case final seat?) {
+      final base = Float64List.fromList(_held);
+      for (var r = 0; r < 12; r += 3) {
+        for (var q = 0; q < 3; q++) {
+          _held[r + q] =
+              seat[r] * base[q] + seat[r + 1] * base[3 + q] + seat[r + 2] * base[6 + q] + (r == 9 ? base[9 + q] : 0);
+        }
+      }
+    }
     _lambda.fillRange(0, 3, 0);
     _turn.fillRange(0, 3, 0);
+  }
+
+  // The metal around a pin stays bent: from now on the pin holds the part where it is. Too far out, the pin has torn.
+  static const _torn = 0.12;
+  void reseat(Float64List x) {
+    if (wear.broken) return;
+    _seat = null;
+    aim(0);
+    _readOwn(x);
+    final seat = Float64List(12);
+    for (var r = 0; r < 12; r += 3) {
+      for (var a = 0; a < 9; a += 3) {
+        for (var q = 0; q < 3; q++) {
+          seat[r + a ~/ 3] += (_own[r + q] - (r == 9 ? _held[9 + q] : 0)) * _held[a + q];
+        }
+      }
+    }
+    if (seat[9] * seat[9] + seat[10] * seat[10] + seat[11] * seat[11] > _torn * _torn) return wear.snap();
+    _seat = seat;
   }
 
   // Axes in 0..8 and the point in 9..11. The highest bit of a corner is the first coordinate.
@@ -617,6 +646,12 @@ class Panel {
     }
   }
 
+  void tearOff() {
+    for (final p in pins) {
+      p.wear.snap();
+    }
+  }
+
   bool get _swings => name.startsWith('bumper') && held < pins.length;
 
   int get held => pins.where((p) => !p.wear.broken).length;
@@ -697,12 +732,16 @@ class Panel {
         c is QuadSheet ? c.keep(soft.x) : c.adopt(soft.x);
       }
     }
-    soft.isSet = !folding;
+    final sets = !soft.isSet && !folding;
+    soft
+      ..isSet = !folding
+      ..overlapPush = folding ? 0.01 : 0.1;
     soft.obstacles
       ..clear()
       ..addAll(near);
     for (final p in pins) {
       p.follow(from, to);
+      if (sets) p.reseat(soft.x);
     }
     if (_swings) {
       soft.ties.remove(bed);
@@ -738,6 +777,19 @@ class Panel {
         vel[i + q] = whole[q] + keep * (vel[i + q] - whole[q]);
         x[i + q] = _shape[i + q] + keep * (x[i + q] - _shape[i + q]);
       }
+    }
+  }
+
+  /// Gives the part as a whole the speed [to] and at most the spin [whirl].
+  void steer(List<double> to, double whirl) {
+    final m = soft.motion(vel), c = m.centre, u = m.velocity, w = m.spin;
+    final size = math.sqrt(w[0] * w[0] + w[1] * w[1] + w[2] * w[2]),
+        b = math.min(0.0, whirl / math.max(size, 1e-9) - 1);
+    for (var i = 0; i < vel.length; i += 3) {
+      final x = soft.x[i] - c[0], y = soft.x[i + 1] - c[1], z = soft.x[i + 2] - c[2];
+      vel[i] += to[0] - u[0] + b * (w[1] * z - w[2] * y);
+      vel[i + 1] += to[1] - u[1] + b * (w[2] * x - w[0] * z);
+      vel[i + 2] += to[2] - u[2] + b * (w[0] * y - w[1] * x);
     }
   }
 

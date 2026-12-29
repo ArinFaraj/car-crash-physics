@@ -3,8 +3,24 @@ import 'solids.dart';
 import '../drive/vec.dart';
 
 class CrashLot {
-  static const tests = ['wall', 'offset', 'pole', 'side', 'angle', 'scrape', 'wheel', 'car side', 'car rear'];
+  static const tests = [
+    'wall',
+    'offset',
+    'pole',
+    'side',
+    'angle',
+    'scrape',
+    'wheel',
+    'car side',
+    'car rear',
+    'corner',
+    'reverse',
+    'head on',
+    'roll',
+    'drop'
+  ];
   static const parkedAt = V3(8, 60, 0);
+  static const _open = V3(0, 60, 0);
   static const _runUpTime = 0.3, _slideIn = 1.0;
 
   final BoxSolid wall = BoxSolid(const V3(0, 160, 1.5), const V3(12, 0.6, 1.5));
@@ -47,6 +63,27 @@ class CrashLot {
       case 'offset':
         final x = block.centre.x - block.half.x - half.x + 0.8 * half.x;
         place(car, V3(x, block.centre.y - block.half.y - gap, 0), 0, ahead);
+      case 'corner':
+        final x = block.centre.x - block.half.x - half.x + 0.5 * half.x;
+        place(car, V3(x, block.centre.y - block.half.y - gap, 0), 0, ahead);
+      case 'reverse':
+        place(car, V3(wall.centre.x, wall.centre.y - wall.half.y - gap, 0), 180 * deg, ahead);
+      case 'head on':
+        final other = (parked ?? car).spec.box * 0.5;
+        if (parked != null) {
+          place(parked, V3(parkedAt.x + 0.5 * half.x, parkedAt.y, 0), 180 * deg, -ahead);
+          parked.input.handbrake = 0;
+        }
+        place(car, V3(parkedAt.x, parkedAt.y - other.y - gap - v * _runUpTime, 0), 0, ahead);
+      case 'roll':
+        place(car, _open, 90 * deg, ahead);
+        car.pos = car.pos + V3.uz * 0.9;
+        car.angVel = car.forward * (0.35 * v);
+      case 'drop':
+        place(car, _open, 0, V3.zero);
+        car.pos = car.pos + V3.uz * (half.y * 0.5 + v * _runUpTime);
+        car.vel = -V3.uz * v;
+        car.rot = (car.rot * Quat.axisAngle(V3.ux, -25 * deg)).normalized;
       case 'pole':
         place(car, V3(pole.x, pole.y - gap, 0), 0, ahead);
       case 'wheel':

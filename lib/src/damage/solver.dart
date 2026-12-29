@@ -242,7 +242,7 @@ class HexCell implements Constraint {
   void solve(Soft s, double invH2) {
     if (rigid) return;
     final x = s.x, w = s.invMass, at = _at;
-    if (volumeCompliance != 0) _solveVolume(x, w, invH2);
+    _solveVolume(x, w, invH2);
     final flows = !flipped && y.creep * y.creep >= invH2;
     for (final block in _blocks) {
       for (var k = 0; k < 8; k++) {
@@ -286,7 +286,15 @@ class HexCell implements Constraint {
 
   static final Float64List _j = Float64List(9), _cof = Float64List(9);
 
-  void _solveVolume(Float64List x, Float64List w, double invH2) {
+  // The share of its volume a cell keeps however hard it is pressed. Without this end stop a fast crash pushes the
+  // front of a cell out through its back.
+  static const _thinnest = 0.1;
+
+  void endStop(Soft s) {
+    if (!rigid) _solveVolume(s.x, s.invMass, 0, stopOnly: true);
+  }
+
+  void _solveVolume(Float64List x, Float64List w, double invH2, {bool stopOnly = false}) {
     final j = _j, cof = _cof;
     j.fillRange(0, 9, 0);
     for (var k = 0; k < 8; k++) {
@@ -306,8 +314,10 @@ class HexCell implements Constraint {
     }
     final detJ = j[0] * cof[0] + j[1] * cof[1] + j[2] * cof[2];
     volumeStrain = detJ * detRestInverse - 1;
-    final c = volumeStrain - restVolume;
-    final alpha = math.max(scale * (1 / volume) * invH2 * volumeCompliance, _alphaFloor);
+    final flat = volumeStrain + 1 < _thinnest;
+    if (!flat && (stopOnly || volumeCompliance == 0)) return;
+    final c = flat ? volumeStrain + 1 - _thinnest : volumeStrain - restVolume;
+    final alpha = flat ? 0.0 : math.max(scale * (1 / volume) * invH2 * volumeCompliance, _alphaFloor);
     final g = 0.25 * detRestInverse;
     var sum = 0.0;
     for (var k = 0; k < 8; k++) {
@@ -317,8 +327,9 @@ class HexCell implements Constraint {
       final gz = a * cof[2] + b * cof[5] + d * cof[8];
       sum += w[nodes[k]] * (gx * gx + gy * gy + gz * gz);
     }
+    if (sum + alpha < 1e-18) return;
     final dl = (-c - alpha * lambdaVolume) / (sum + alpha);
-    lambdaVolume += dl;
+    if (!flat) lambdaVolume += dl;
     for (var k = 0; k < 8; k++) {
       final a = k & 1 != 0 ? g : -g, b = k & 2 != 0 ? g : -g, d = k & 4 != 0 ? g : -g;
       final n = nodes[k] * 3, f = w[nodes[k]] * dl;
@@ -1205,7 +1216,7 @@ class Soft {
     final cap = math.max(1, p.v('contact.bufferCap').toInt() ~/ n);
     final movers = [for (final o in obstacles) o.mover].nonNulls.toList();
     final latest = <ContactPoint, Contact>{};
-    final cells = constraints.whereType<HexCell>();
+    final cells = constraints.whereType<HexCell>().toList();
     for (final c in cells) {
       c.unfold(x);
     }
@@ -1232,6 +1243,11 @@ class Soft {
         t.aim((s + 1) / n);
       }
       stats.iterations += _solve(contacts, invH2);
+      for (var pass = 0; pass < 3; pass++) {
+        for (final c in cells) {
+          c.endStop(this);
+        }
+      }
       if (!isSet) {
         for (final c in constraints) {
           c.plastic(this, h);

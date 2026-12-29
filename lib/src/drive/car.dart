@@ -95,6 +95,9 @@ class Wheel {
 }
 
 class Car {
+  // A rubber bump stop gives back this share of its push.
+  static const _bumpReturn = 0.2;
+
   final CarSpec spec;
   final Engine engine;
   bool engineCut = false;
@@ -745,7 +748,10 @@ class Car {
         continue;
       }
       var bump = 0.0;
-      if (d - split.deflection > w.travel) bump = (d - split.deflection - w.travel) * w.k * 20;
+      if (d - split.deflection > w.travel) {
+        final rising = pointVel(mountW - pos).z > 0;
+        bump = (d - split.deflection - w.travel) * w.k * 20 * (rising ? _bumpReturn : 1);
+      }
       final x = split.compression;
       final xdot = w.compressionRate;
       double fs;

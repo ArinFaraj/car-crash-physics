@@ -29,8 +29,12 @@ repairs, R resets, T is slow motion, V switches the camera, L shows the lattice.
 
 ```
 dart run bin/crash.dart suv offset angle 60 100    # crash tests as a table
-dart test                                          # about half a minute
+dart run tool/sweep.dart                           # 462 crashes from 10 to 200 km/h, about a minute
+dart test                                          # about 15 seconds
 ```
+
+The sweep runs every car through every crash and names what cannot be right: energy from nowhere, a car thrown into the
+air, metal inside a wall, parts that keep bending after the crash. A small version of it is part of the tests.
 
 ## Use it in another project
 
@@ -88,7 +92,8 @@ Values you may want to change are named in `lib/src/drive/tuning.dart` and `lib/
 - Car against car is the slow case. While the two cars fold, single frames of the demo can take more than 30 ms.
 - The sheet metal stops at walls, the ground, the tyres and the engine, but not at itself, so deep folds can cross.
 - Tyres stay solid while the body bends.
-- A side hit on a post at 180 km/h folds the car too far.
+- A side hit on a post above 160 km/h folds the car too far, and a car that reverses into a wall that fast ends up to
+  30 cm inside it.
 - No sound and no cracked mirror glass.
 
 ## Credits
