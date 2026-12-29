@@ -10,14 +10,18 @@ The three cars in `data/` (sedan, hatch, suv) are made up and come from `tool/ma
 
 ## Try it
 
+Open the demo: https://arinfaraj.github.io/car-crash-physics/
+
+Or build it yourself:
+
 ```
 dart pub get
 dart run tool/build_web.dart
 ```
 
-Then open `web/crash.html` in a browser. Drive with W A S D or a gamepad, or press 1 to 9 for a set crash at the speed on
+Then open `web/index.html` in a browser. Drive with W A S D or a gamepad, or press 1 to 9 for a set crash at the speed on
 the slider. F repairs, R resets, T is slow motion, V orbits the camera. Settings also work in the address:
-`crash.html#car=suv&test=pole&kmh=80`. `web/look.html` shows only the paint, light and glass shading.
+`index.html#car=suv&test=pole&kmh=80`. `web/look.html` shows only the paint, light and glass shading.
 
 ```
 dart run bin/crash.dart suv offset angle 60 100    # crash tests as a table

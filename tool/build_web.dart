@@ -4,7 +4,7 @@ import 'dart:io';
 import 'package:car_crash_physics/car_crash_physics.dart';
 import 'package:car_crash_physics/io.dart';
 
-/// Compiles the demo into web/: dart run tool/build_web.dart, then open web/crash.html.
+/// Compiles the demo into web/: dart run tool/build_web.dart, then open web/index.html.
 void main() {
   void tables(String to, String name, List<String> files) =>
       File('web/$to').writeAsStringSync('window.$name = ${jsonEncode(readTables(files))};\n');
