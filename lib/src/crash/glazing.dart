@@ -25,11 +25,51 @@ class GlassScene {
 
   /// The floor of the cabin: glass that falls inside stays in the car.
   final (V3, V3) cabin;
-  const GlassScene(this.pos, this.com, this.vel, this.spin, this.rot, this.solids, this.metal, this.facing, this.cabin);
+  GlassScene(this.pos, this.com, this.vel, this.spin, this.rot, this.solids, this.metal, this.facing, this.cabin);
 
   V3 world(V3 p) => pos + rot.rotate(p - com);
   V3 local(V3 p) => rot.unrotate(p - pos) + com;
   V3 speedAt(V3 world) => vel + spin.cross(world - pos);
+
+  late final _Spots _spots = _Spots(metal!);
+}
+
+// Points sorted into cubes, to find the one next to a place without looking at all of them.
+class _Spots {
+  static const _size = 0.09, _lists = 4096;
+  final Float64List x;
+  final Int32List _first = Int32List(_lists)..fillRange(0, _lists, -1);
+  late final Int32List _next = Int32List(x.length ~/ 3);
+
+  _Spots(this.x) {
+    for (var i = 0; i < _next.length; i++) {
+      final k = _list(_cube(x[i * 3]), _cube(x[i * 3 + 1]), _cube(x[i * 3 + 2]));
+      _next[i] = _first[k];
+      _first[k] = i;
+    }
+  }
+
+  static int _cube(double v) => (v / _size).floor();
+  static int _list(int a, int b, int c) => (a * 97 + b * 1553 + c * 31) & (_lists - 1);
+
+  /// Where the nearest point starts in [x], -1 when none is within the size of a cube.
+  int nearest(V3 p) {
+    final a = _cube(p.x), b = _cube(p.y), c = _cube(p.z);
+    var best = _size * _size, at = -1;
+    for (var i = a - 1; i <= a + 1; i++) {
+      for (var j = b - 1; j <= b + 1; j++) {
+        for (var k = c - 1; k <= c + 1; k++) {
+          for (var q = _first[_list(i, j, k)]; q >= 0; q = _next[q]) {
+            final u = x[q * 3] - p.x, v = x[q * 3 + 1] - p.y, w = x[q * 3 + 2] - p.z, d = u * u + v * v + w * w;
+            if (d >= best) continue;
+            best = d;
+            at = q * 3;
+          }
+        }
+      }
+    }
+    return at;
+  }
 }
 
 class _Piece {
@@ -408,16 +448,7 @@ class GlassPane {
     }
     final x = scene.metal, n = scene.facing;
     if (x == null || n == null || l.len > 4) return;
-    var best = 0.0081, at = -1;
-    for (var i = 0; i < x.length; i += 3) {
-      final a = x[i] - l.x;
-      if (a > 0.09 || a < -0.09) continue;
-      final b = x[i + 1] - l.y, c = x[i + 2] - l.z, d = a * a + b * b + c * c;
-      if (d < best) {
-        best = d;
-        at = i;
-      }
-    }
+    final at = scene._spots.nearest(l);
     if (at < 0) return;
     final normal = scene.rot.rotate(_v(n, at)), gap = (p.pos - scene.world(_v(x, at))).dot(normal);
     if (gap > -0.06) meet(normal, gap - math.min(lying(normal), 0.03), scene.speedAt(p.pos), 2.5);

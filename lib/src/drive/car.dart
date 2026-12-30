@@ -2,6 +2,7 @@ import 'dart:math' as math;
 
 import 'tuning.dart';
 import '../crash/crash.dart';
+import '../crash/solids.dart';
 import 'curve.dart';
 import 'data.dart';
 import 'powertrain.dart';
@@ -22,7 +23,7 @@ class Inputs {
 
 class Wheel {
   final WheelGeom geom;
-  final V3 mount;
+  V3 mount;
   final double travel, sag, cornerLoad, cornerMass, k, compDamp, reboundDamp;
   final TyreModel tyre;
   final double inertia;
@@ -55,6 +56,9 @@ class Wheel {
   double progression = 1, fastBump = 0, fastRebound = 0, fastBumpSpeed = 0, fastReboundSpeed = 0;
   V3 suspPush = V3.zero;
   V3 contactOffset = V3.zero;
+
+  /// Which way is up on the road under this wheel.
+  V3 road = V3.uz;
   double extLo = 1, extHi = 2;
   double unitX = 0, compressionRate = 0;
   V3? hit, hitPrev;
@@ -109,11 +113,13 @@ class Car {
   Quat rot = Quat.identity;
   V3 vel = V3.zero;
   V3 angVel = V3.zero;
-  late final V3 invInertia;
+  late V3 invInertia;
 
   /// Typical inertia of a car over that of its solid box.
   static const _partsOverBox = V3(1.002, 0.782, 1.025);
-  late final V3 com;
+
+  /// The centre of mass in the frame of the body. [pos] is where it is in the world.
+  late V3 com;
   double time = 0;
   double postRatio = 0;
   V3 lastAccel = V3.zero;
@@ -289,6 +295,17 @@ class Car {
   V3 get up => rot.rotate(V3.uz);
   double get speed => vel.dot(forward);
 
+  /// Moves the centre of mass inside the body, which stays where it is.
+  void moveCentre(V3 to) {
+    final by = to - com, off = rot.rotate(by);
+    vel = pointVel(off);
+    pos = pos + off;
+    com = to;
+    for (final w in wheels) {
+      w.mount = w.mount - by;
+    }
+  }
+
   V3 pointVel(V3 worldOffset) => vel + angVel.cross(worldOffset);
 
   V3 _tyreTorque(Wheel w, V3 offset, V3 fTyre) {
@@ -308,6 +325,9 @@ class Car {
   }
 
   final List<Wall> walls = [];
+
+  /// Ramps and bumps under the wheels. The flat ground is always there.
+  List<Road> roads = const [];
   CrashReport lastCrash = CrashReport();
   double crashImpulseTotal = 0;
   double peakCrashImpulse = 0;
@@ -727,14 +747,24 @@ class Car {
     final rollRate = angVel.dot(forward);
     for (final w in wheels) {
       final mountW = pos + rot.rotate(w.seat);
-      final upz = upv.z;
-      final depth = upz > 0.2 && !w.gone ? (w.radius - mountW.z) / upz : -1.0;
+      var n = V3.uz, off = mountW.z, upz = upv.z;
+      var depth = upz > 0.2 ? (w.radius - off) / upz : -1.0;
+      for (final r in roads) {
+        if (!r.near(mountW, w.radius)) continue;
+        final f = r.under(mountW);
+        if (f == null) continue;
+        final d = f.distance(mountW), up = upv.dot(f.normal), deep = up > 0.2 ? (w.radius - d) / up : -1.0;
+        if (deep <= math.max(depth, 0) || d < -w.radius) continue;
+        (n, off, upz, depth) = (f.normal, d, up, deep);
+      }
+      if (w.gone) depth = -1;
       if (frameStart) {
-        if (depth > 0) w.hit = V3(mountW.x - upv.x * mountW.z / upz, mountW.y - upv.y * mountW.z / upz, 0);
+        if (depth > 0) w.hit = mountW - upv * (off / upz);
         w.hitPrev = w.hit;
       }
-      w.contactOffset = V3(mountW.x, mountW.y, 0) - pos;
-      final latZ = rot.rotate(V3(math.cos(w.steerAngle), -math.sin(w.steerAngle), 0)).z;
+      w.road = n;
+      w.contactOffset = mountW - n * off - pos;
+      final latZ = rot.rotate(V3(math.cos(w.steerAngle), -math.sin(w.steerAngle), 0)).dot(n);
       final d = math.max(0.0, depth);
       final open = contactSplit(w, d, latZ, upz);
       w.unitX = extensionLimit(w, open.residual, dt, upv);
@@ -749,7 +779,7 @@ class Car {
       }
       var bump = 0.0;
       if (d - split.deflection > w.travel) {
-        final rising = pointVel(mountW - pos).z > 0;
+        final rising = pointVel(mountW - pos).dot(n) > 0;
         bump = (d - split.deflection - w.travel) * w.k * 20 * (rising ? _bumpReturn : 1);
       }
       final x = split.compression;
@@ -805,7 +835,7 @@ class Car {
         continue;
       }
       final xw = w.geom.front ? 1.0 : -1.0;
-      final nDotA = groundNormal ? 1.0 : math.max(0.0, upv.z);
+      final nDotA = groundNormal ? 1.0 : math.max(0.0, upv.dot(w.road));
       final fzTarget = w.suspForce * nDotA * (1 + clamp((2 * spec.tractionBias - 1) * xw, -1, 1));
       final tau = w.tyre.spec.loadStability;
       if (readLoad) {
@@ -816,10 +846,10 @@ class Car {
       final V3 fSusp;
       final V3 at;
       if (readSusp && !groundNormal) {
-        fSusp = V3.uz * (w.suspForce * math.max(0.0, upv.z));
+        fSusp = w.road * (w.suspForce * math.max(0.0, upv.dot(w.road)));
         at = w.contactOffset;
       } else {
-        fSusp = (groundNormal ? V3.uz : upv) * w.suspForce;
+        fSusp = (groundNormal ? w.road : upv) * w.suspForce;
         at = pos + rot.rotate(w.seat) - pos;
       }
       _push(fSusp, at.cross(fSusp), dt);
@@ -959,8 +989,8 @@ class Car {
         final offset = w.contactOffset;
         final pv = pointVel(offset);
         final wf0 = rot.rotate(V3(math.sin(-w.steerAngle) * -1, math.cos(w.steerAngle), 0));
-        final wf = V3(wf0.x, wf0.y, 0).norm;
-        final wl = V3(0, 0, 1).cross(wf);
+        final wf = (wf0 - w.road * wf0.dot(w.road)).norm;
+        final wl = w.road.cross(wf);
         final vLong = pv.dot(wf);
         final vLat = pv.dot(wl) * -1;
         final xw = w.geom.front ? 1.0 : -1.0;
@@ -1013,7 +1043,7 @@ class Car {
         var camber = 1.0;
         if (readCamber && w.tyre.surfacePeak >= 0.95) {
           final axleDir = rot.rotate(V3(math.cos(w.steerAngle), -math.sin(w.steerAngle), 0));
-          final x = math.asin(clamp(axleDir.z.abs(), 0, 1));
+          final x = math.asin(clamp(axleDir.dot(w.road).abs(), 0, 1));
           camber = math.max(0.001, 1 - 3.2 * math.min(5.0, 1 - math.cos(x)));
         }
         var tConst = 0.0;

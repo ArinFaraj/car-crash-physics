@@ -11,7 +11,6 @@ late CarData data;
 Car? car;
 PlayerDriver driver = PlayerDriver();
 final ChaseCamera cam = ChaseCamera();
-double camLook = 0;
 double accumulator = 0;
 DamageData? wreckData;
 CrashLot lot = CrashLot();
@@ -22,24 +21,26 @@ _Shown? _shown, _parkedShown;
 // Physics runs in fixed steps, so a frame falls between two of them. It shows the blend of both.
 class _Shown {
   final Car car;
-  final V3 _pos;
+  final V3 _root;
   final Quat _rot;
   final List<double> _lift;
-  V3 pos;
+  V3 root;
   Quat rot;
   List<double> lift;
 
   _Shown(this.car)
-      : _pos = car.pos,
+      : _root = _rootOf(car),
         _rot = car.rot,
         _lift = [for (final w in car.wheels) w.compression],
-        pos = car.pos,
+        root = _rootOf(car),
         rot = car.rot,
         lift = const [];
 
+  V3 get pos => root + rot.rotate(car.com);
+
   void blend(double t) {
     final q = car.rot, s = _rot.w * q.w + _rot.x * q.x + _rot.y * q.y + _rot.z * q.z < 0 ? -1.0 : 1.0;
-    pos = _pos + (car.pos - _pos) * t;
+    root = _root + (_rootOf(car) - _root) * t;
     rot = Quat(lerp(_rot.w * s, q.w, t), lerp(_rot.x * s, q.x, t), lerp(_rot.y * s, q.y, t), lerp(_rot.z * s, q.z, t))
         .normalized;
     lift = [for (final (i, w) in car.wheels.indexed) lerp(_lift[i], w.compression, t) - w.compression];
@@ -55,6 +56,10 @@ void main() {
   globalContext.setProperty('simTuning'.toJS, _tuning.toJS);
   globalContext.setProperty('simSpec'.toJS, _spec.toJS);
   globalContext.setProperty('simCam'.toJS, _cam.toJS);
+  globalContext.setProperty('simLook'.toJS, _look.toJS);
+  globalContext.setProperty('simFace'.toJS, _face.toJS);
+  globalContext.setProperty('simView'.toJS, _view.toJS);
+  globalContext.setProperty('simBehind'.toJS, _behind.toJS);
   globalContext.setProperty('simLot'.toJS, _lot.toJS);
   globalContext.setProperty('simTest'.toJS, _test.toJS);
   globalContext.setProperty('simRepair'.toJS, _repair.toJS);
@@ -95,6 +100,9 @@ bool _select(String model) {
   driver = PlayerDriver(spec.cls == 'commercial' || spec.cls == 'industrial' ? SteerParams.truck : SteerParams.car);
   accumulator = 0;
   cam.reset();
+  lot = CrashLot();
+  _odd = _bends = _parkedBends = false;
+  _shown = _parkedShown = null;
   _repair();
   return true;
 }
@@ -107,6 +115,8 @@ String _lot() {
   });
   return jsonEncode({
     'tests': CrashLot.tests,
+    'stunts': CrashLot.stunts,
+    'props': [for (final p in lot.props) p.name],
     'solids': [
       for (final s in lot.solids)
         switch (s) {
@@ -116,10 +126,27 @@ String _lot() {
               'radius': s.radius,
               'height': s.height
             },
+          HillSolid() => _hill(s),
           _ => const <String, Object>{},
         }
     ],
   });
+}
+
+// Heights on a grid, row by row from the near end.
+Map<String, Object> _hill(HillSolid s) {
+  final across = math.max(8, (s.halfX * 5).round()), along = math.max(16, (s.halfY * 5).round());
+  return {
+    'at': [s.x, s.y, 0],
+    'half': [s.halfX, s.halfY, s.top],
+    'yaw': s.yaw,
+    'grid': [across, along],
+    'heights': [
+      for (var j = 0; j <= along; j++)
+        for (var i = 0; i <= across; i++)
+          double.parse(s.height(s.halfX * (2 * i / across - 1), s.halfY * (2 * j / along - 1)).toStringAsFixed(4))
+    ],
+  };
 }
 
 List<double> _list(V3 v) => [v.x, v.y, v.z];
@@ -142,6 +169,27 @@ void _test(String name, double kmh) {
   final c = car;
   if (c == null || !_select(c.spec.model)) return;
   lot.start(car!, name, kmh, parked: parked?.car);
+  cam.watch(_bestSide(car!));
+}
+
+// The camera looks at a crash from the side and a little from behind, from whichever side has nothing in the way.
+double _bestSide(Car c) {
+  final heading = math.atan2(c.vel.x, c.vel.y);
+  double free(double yaw) {
+    var least = 9.0;
+    for (final far in [0.0, 0.4, 0.8]) {
+      for (final out in [3.0, 6.0, 9.0]) {
+        final p = V3(c.pos.x - math.sin(yaw) * out, c.pos.y - math.cos(yaw) * out, 1.5) + c.vel * far;
+        for (var r = 0.0; r < least; r += 0.5) {
+          if (lot.solids.any((s) => s is! Road && s.near(p, r))) least = r;
+        }
+      }
+    }
+    return least;
+  }
+
+  final sides = [heading + 1.0, heading - 1.0];
+  return free(sides[1]) > free(sides[0]) ? sides[1] : sides[0];
 }
 
 String _cage(double which) {
@@ -157,7 +205,6 @@ String _cage(double which) {
     'boxMin': w.info.boxMin,
     'boxMax': w.info.boxMax,
     'groundZ': w.car.spec.wheels.map((x) => x.pos.z - x.radius).reduce(math.min),
-    'com': _list(w.car.com),
     'windows': [for (final g in w.glass.windows) g.name],
     'doors': [for (final d in w.doors) d.name],
   });
@@ -281,15 +328,34 @@ Map<String, Object> _wreckState(Wreck w) {
   return out;
 }
 
-void _cam(double look, double view, bool extras) {
-  camLook = look;
-  cam.view = view.round().clamp(0, 2);
-  cam.extras = extras;
+void _cam(double yaw, double pitch, double zoom, bool held) {
+  cam
+    ..turn(yaw, pitch)
+    ..zoomBy(zoom)
+    ..held = held;
 }
+
+/// Puts the camera at an angle from behind the car, for pictures.
+void _look(double yaw, double pitch, double zoom) {
+  final f = car!.forward;
+  _face(math.atan2(f.x, f.y) - yaw, pitch, zoom);
+}
+
+void _face(double yaw, double pitch, double zoom) => cam.put(yaw: yaw, pitch: pitch, zoom: zoom);
 
 String _pad(double lx, double ly, double lt, double rt) {
   final (x, y) = Pad.stick(lx, ly);
   return jsonEncode({'stick': x, 'stickY': y, 'gas': Pad.trigger(rt), 'brake': Pad.trigger(lt)});
+}
+
+String _view() => jsonEncode([
+      for (final v in [cam.yaw, cam.pitch, cam.zoom]) double.parse(v.toStringAsFixed(3))
+    ]);
+
+void _behind() {
+  cam
+    ..reset()
+    ..put(pitch: cam.spec.orbitPitch, zoom: 1);
 }
 
 void _set(String key, double value) {
@@ -341,13 +407,12 @@ void _moveSkins() {
   if (!turns || !_odd) _parkedBends = parked?.moveSkin() ?? false;
 }
 
-String _step(double stick, double stickY, double gas, double brake, bool handbrake, double frameDt, bool assist) {
-  final c = car;
-  if (c == null) return '{}';
-  const h = 1 / 120;
-  final dt = math.min(frameDt, 1 / 30);
+const _tick = 1 / 120;
+
+void _advance(Car c, double dt, double stick, double stickY, double gas, double brake, bool handbrake) {
+  const h = _tick;
   accumulator += dt;
-  driver.steerAssistEnabled = assist;
+  if (gas > 0 || brake > 0 || stick.abs() > 0.2) cam.watching = false;
   driver.apply(c, stick: stick, stickY: stickY, gas: gas, brake: brake, handbrake: handbrake, dt: dt);
   while (accumulator >= h) {
     if (accumulator < 2 * h) {
@@ -355,7 +420,7 @@ String _step(double stick, double stickY, double gas, double brake, bool handbra
       _parkedShown = parked == null ? null : _Shown(parked!.car);
     }
     if (wreck case final w?) {
-      Wreck.stepAll([w, if (parked case final p?) p], h);
+      Wreck.stepAll([w, if (parked case final p?) p], h, props: lot.props);
       hitImpulse = math.max(hitImpulse, w.impulse);
     } else {
       c.step(h);
@@ -365,33 +430,43 @@ String _step(double stick, double stickY, double gas, double brake, bool handbra
   _moveSkins();
   wreck?.moveGlass(dt);
   parked?.moveGlass(dt);
+}
+
+String _step(double stick, double stickY, double gas, double brake, bool handbrake, double frameDt, double viewDt) {
+  final c = car;
+  if (c == null) return '{}';
+  final dt = math.min(frameDt, 1 / 30);
+  if (dt > 0) _advance(c, dt, stick, stickY, gas, brake, handbrake);
   if (_shown?.car != c) _shown = _Shown(c);
-  final now = _shown!..blend(accumulator / h);
-  _parkedShown?.blend(accumulator / h);
+  final now = _shown!..blend(accumulator / _tick);
+  _parkedShown?.blend(accumulator / _tick);
   final f = now.rot.rotate(V3.uy), r = now.rot.rotate(V3.ux);
   final heading = math.atan2(f.x, f.y);
   cam.update(
-    dt: math.min(frameDt, 0.1),
+    dt: math.min(viewDt, 0.1),
     pos: now.pos,
     carYaw: heading,
     vel: c.vel,
     forwardSpeed: c.speed,
     halfLength: c.spec.box.y / 2,
     height: c.spec.box.z,
-    groundZ: 0,
-    look: camLook,
+    groundZ: now.pos.z - _standing(c),
   );
   return jsonEncode({
     'cam': {
-      'eye': [cam.eye.x, cam.eye.y, cam.eye.z],
-      'target': [cam.target.x, cam.target.y, cam.target.z],
+      'eye': _list(cam.eye),
+      'pivot': _list(cam.pivot),
+      'target': _list(cam.target),
+      'floor': c.roads.fold(0.0, (z, r) => math.max(z, r.heightAt(cam.eye.x, cam.eye.y))),
       'fov': cam.fov,
       'roll': cam.roll,
       'vignette': cam.vignette,
-      'boom': cam.boomLength,
-      'shake': cam.shakeEnv,
+      'watching': cam.watching,
     },
     ..._pose(c, wreck, now),
+    'props': [
+      for (final p in lot.props) [..._list(p.pos), p.rot.w, p.rot.x, p.rot.y, p.rot.z]
+    ],
     if (parked case final w?) 'other': _pose(w.car, w, _parkedShown?.car == w.car ? _parkedShown : null),
     'heading': math.atan2(f.x, f.y),
     'roll': math.asin(clamp(r.z, -1, 1)),
@@ -410,6 +485,12 @@ String _step(double stick, double stickY, double gas, double brake, bool handbra
   });
 }
 
+// Where the frame of the body begins. Unlike the centre of mass it does not move inside a car that is crushed.
+V3 _rootOf(Car c) => c.pos - c.rot.rotate(c.com);
+
+// How high the middle of a car is above the road when it stands.
+double _standing(Car c) => c.com.z - c.spec.wheels.map((w) => w.pos.z - w.radius).reduce(math.min);
+
 Map<String, Object> _drift(String name, PartDrift d, bool fallen) => {
       'name': name,
       'from': _list(d.from),
@@ -421,9 +502,9 @@ Map<String, Object> _drift(String name, PartDrift d, bool fallen) => {
 Map<String, Object> _pose(Car c, Wreck? w, [_Shown? s]) => {
       if (w != null) 'wreck': _wreckState(w),
       'rot': [(s?.rot ?? c.rot).w, (s?.rot ?? c.rot).x, (s?.rot ?? c.rot).y, (s?.rot ?? c.rot).z],
-      'x': (s?.pos ?? c.pos).x,
-      'y': (s?.pos ?? c.pos).y,
-      'z': (s?.pos ?? c.pos).z,
+      'x': (s?.root ?? _rootOf(c)).x,
+      'y': (s?.root ?? _rootOf(c)).y,
+      'z': (s?.root ?? _rootOf(c)).z,
       'wheels': [
         for (final (i, q) in c.wheels.indexed)
           {
@@ -437,6 +518,8 @@ Map<String, Object> _pose(Car c, Wreck? w, [_Shown? s]) => {
             'mu': q.last.mu,
             'steer': q.steerAngle,
             'contact': q.contact,
+            'touch': _list(c.pos + q.contactOffset),
+            'road': _list(q.road),
             'comp': q.compression,
             'gone': q.gone,
             'camber': w?.hubs[i].camber ?? 0,
@@ -445,11 +528,15 @@ Map<String, Object> _pose(Car c, Wreck? w, [_Shown? s]) => {
       'panels': [
         if (w?.engineDrift case final d?) _drift('engine', d, false),
         for (final (name, d) in w?.hanging ?? const <(String, PartDrift)>[]) _drift(name, d, false),
-        for (final l in w?.fallen ?? const <LoosePanel>[])
+        for (final l in w?.fallen ?? const <LoosePart>[])
           _drift(l.name, w?.panels.any((p) => p.name == l.name) ?? false ? l.flown : l.placed, true),
       ],
       'loose': [
         for (final l in w?.loose ?? const <LooseWheel>[])
-          {'index': l.index, 'at': _list(l.pos), 'heading': l.heading, 'lean': l.lean, 'turned': l.turned}
+          {
+            'index': l.index,
+            'at': _list(l.pos),
+            'turn': [l.rot.w, l.rot.x, l.rot.y, l.rot.z]
+          }
       ],
     };

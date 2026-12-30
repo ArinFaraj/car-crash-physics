@@ -12,6 +12,8 @@ engine and gearbox, brakes, then the spin of the wheels together with their grip
   stable at low speed.
 - **Engine and gearbox**: a torque curve, a clutch that slips and locks, shifts that open the clutch and match revs, and
   limited slip diffs that move torque between the wheels.
+- **Ramps**: each wheel finds the road under it, flat ground or the top of a ramp, and all its forces follow the slope
+  there.
 - **Player input**: steering range shrinks with speed, the wheel follows the stick at a limited rate, and the car helps
   to catch a slide.
 
@@ -32,6 +34,9 @@ engine and gearbox, brakes, then the spin of the wheels together with their grip
 
 Strength differs along the car: soft nose and tail, a stiff cabin, and a hard, heavy cell where the engine sits. The nose
 folds first and the cabin mostly keeps its shape. Into a wall at 56 km/h the sedan crushes about 0.6 m in 90 ms.
+
+The centre of mass and the inertia of the car follow the bent lattice. After a hard frontal hit the weight sits further
+back, so the car drops on its wheels again and does not balance on a front axle that was pushed under it.
 
 A mount that is pressed down folds the arm of its wheel, so the crash cannot jam a tyre into the road and throw the car up.
 
@@ -68,7 +73,10 @@ its neighbours, and the page blends four of them for each vertex of the model. V
 - **Mirrors, lights and plates** come off after one hard push, sooner if earlier hits loosened them. Lights and plates
   also drop when the metal around them is crushed.
 - **Airbags** (demo only) fire in a hard frontal hit.
-- **Wheels** collect damage, lean, wobble and come off. Tyres stay solid.
+- **Wheels** collect damage, lean, wobble and come off, at the latest when their mount has moved a metre. Tyres stay solid.
+- **What came off** is a stiff body of its own. Its centre of mass, inertia and contact points come from the metal it is
+  made of as it is bent now. It keeps its angular momentum in the air, feels the wind, and meets the ground, walls and
+  cars. A part the wreck has closed around stays put.
 
 `lib/src/damage/params.dart` holds the numbers behind most of this.
 

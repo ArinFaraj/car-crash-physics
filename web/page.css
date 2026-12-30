@@ -1,0 +1,91 @@
+:root {
+  --ink: #f2f1ee; --soft: #b9b7b1; --line: rgba(255,255,255,.14); --back: rgba(18,19,21,.74); --hot: #f08a4b;
+  --l: max(12px, env(safe-area-inset-left)); --r: max(12px, env(safe-area-inset-right)); --t: max(12px, env(safe-area-inset-top)); --b: max(12px, env(safe-area-inset-bottom));
+  --hit: 38px;
+}
+* { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+html, body { margin: 0; height: 100%; overflow: hidden; overscroll-behavior: none; background: #101113; color: var(--ink); font: 13px/1.35 system-ui, -apple-system, "Segoe UI", sans-serif; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
+canvas { position: fixed; inset: 0; width: 100%; height: 100%; display: block; touch-action: none; cursor: grab; }
+canvas.held { cursor: grabbing; }
+[hidden] { display: none !important; }
+h2 { font-size: 12px; font-weight: 600; margin: 14px 0 6px; color: var(--soft); }
+p { margin: 12px 0 0; font-size: 12px; color: var(--soft); }
+a { color: inherit; }
+button { font: inherit; color: inherit; background: rgba(255,255,255,.08); border: 1px solid var(--line); border-radius: 8px; min-height: 30px; padding: 4px; cursor: pointer; touch-action: manipulation; }
+button:active { background: rgba(255,255,255,.24); }
+button:focus-visible, input:focus-visible { outline: 2px solid var(--hot); outline-offset: 1px; }
+button.on { border-color: var(--hot); background: rgba(240,138,75,.24); }
+svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+
+#bar { position: fixed; top: var(--t); left: var(--l); right: var(--r); display: flex; gap: 6px; pointer-events: none; }
+#bar > button { pointer-events: auto; }
+.gap { flex: 1; }
+.round { width: var(--hit); height: var(--hit); padding: 0; display: inline-flex; align-items: center; justify-content: center; gap: 7px; background: var(--back); border-radius: 11px; flex: none; }
+.round.wide { width: auto; padding: 0 13px 0 9px; }
+
+#menu { position: fixed; z-index: 3; left: var(--l); top: calc(var(--t) + var(--hit) + 8px); width: 262px; max-height: calc(100dvh - var(--t) - var(--hit) - 8px - var(--b)); overflow-y: auto; overscroll-behavior: contain; padding: 12px; background: var(--back); backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px); border: 1px solid var(--line); border-radius: 12px; scrollbar-width: thin; scrollbar-color: rgba(255,255,255,.25) transparent; }
+#menu h2:first-of-type { margin-top: 0; }
+body:not(.menu) #menu { display: none; }
+#menu header { display: none; }
+.grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
+.row { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: 10px; }
+input[type=range] { flex: 1; min-width: 0; height: 24px; accent-color: var(--hot); }
+.num { font-variant-numeric: tabular-nums; color: var(--soft); min-width: 58px; text-align: right; }
+.paint { display: flex; gap: 6px; }
+.paint button { flex: none; width: 24px; height: 24px; min-height: 0; padding: 0; border-radius: 50%; }
+.paint button.on { outline: 2px solid var(--hot); outline-offset: 1px; }
+dl { display: grid; grid-template-columns: 1fr auto; gap: 2px 8px; margin: 0; font-variant-numeric: tabular-nums; }
+dt { color: var(--soft); }
+dd { margin: 0; text-align: right; }
+
+#speed { position: fixed; right: calc(var(--r) + 12px); bottom: calc(var(--b) + 4px); text-align: right; font-variant-numeric: tabular-nums; text-shadow: 0 1px 6px rgba(0,0,0,.6); pointer-events: none; }
+#speed b { display: block; font-size: 44px; font-weight: 650; line-height: 1; }
+
+#touch { display: none; }
+#steer { position: fixed; left: var(--l); bottom: var(--b); width: min(46vw, 250px); height: 118px; border-radius: 26px; background: rgba(18,19,21,.34); border: 1px solid var(--line); touch-action: none; }
+#steer::before, #steer::after { content: ""; position: absolute; top: 50%; width: 11px; height: 11px; margin-top: -6px; border: solid rgba(255,255,255,.55); border-width: 2px 0 0 2px; }
+#steer::before { left: 18px; transform: rotate(-45deg); }
+#steer::after { right: 18px; transform: rotate(135deg); }
+#steer i { position: absolute; left: 50%; top: 50%; width: 74px; height: 74px; margin: -37px; border-radius: 50%; background: rgba(255,255,255,.22); border: 1px solid rgba(255,255,255,.4); transform: translateX(var(--at, 0)); }
+#pedals { position: fixed; right: var(--r); bottom: var(--b); display: grid; grid-template: "hand hand" 46px "brake gas" 118px / 72px 84px; gap: 8px; }
+#pedals button { min-height: 0; border-radius: 18px; background: rgba(18,19,21,.40); font-weight: 600; font-size: 14px; touch-action: none; }
+#pedals button.on { background: rgba(240,138,75,.55); }
+#hand { grid-area: hand; justify-self: end; width: 84px; }
+#brake { grid-area: brake; }
+#gas { grid-area: gas; }
+
+#toast { position: fixed; z-index: 5; left: 50%; bottom: calc(var(--b) + 24px); transform: translate(-50%, 12px); max-width: min(420px, 86vw); padding: 10px 16px; background: rgba(18,19,21,.92); border: 1px solid var(--line); border-radius: 12px; font-size: 14px; text-align: center; opacity: 0; pointer-events: none; transition: opacity .18s ease-out, transform .18s ease-out; }
+#toast.on { opacity: 1; transform: translate(-50%, 0); }
+#replay { position: fixed; z-index: 4; left: 50%; bottom: calc(var(--b) + 6px); transform: translateX(-50%); display: flex; flex-wrap: wrap; justify-content: center; align-items: center; gap: 8px; width: max-content; max-width: 92vw; padding: 8px 10px; background: var(--back); border: 1px solid var(--line); border-radius: 12px; }
+#what { padding: 0 6px; }
+#replay button { min-height: 36px; padding: 0 12px; }
+#note { position: fixed; z-index: 9; inset: 0; display: grid; place-items: center; background: #101113; color: var(--soft); white-space: pre-wrap; padding: 30px; }
+.bare #bar, .bare #menu, .bare #speed, .bare #touch, .bare #replay { display: none; }
+
+@media (hover: hover) { button:hover { background: rgba(255,255,255,.17); } }
+
+/* Fingers: bigger buttons, pedals on the screen, the menu slides over the picture. */
+.fingers { --hit: 44px; font-size: 14px; }
+.fingers button { min-height: 42px; }
+.fingers .paint { gap: 8px; }
+.fingers .paint button { width: 32px; height: 32px; min-height: 0; }
+.fingers #keys, .fingers #in, .fingers #out { display: none; }
+.fingers #touch { display: block; }
+.fingers.replaying #touch { display: none; }
+.fingers #toast { bottom: auto; top: calc(var(--t) + var(--hit) + 14px); }
+.fingers #speed { right: auto; left: 50%; bottom: auto; top: calc(var(--t) + var(--hit) + 6px); transform: translateX(-50%); text-align: center; }
+.fingers #speed b { font-size: 34px; }
+.fingers #menu { top: auto; left: 0; right: 0; bottom: 0; width: auto; max-height: 72dvh; padding: 0 var(--r) calc(var(--b) + 8px) var(--l); border-radius: 18px 18px 0 0; border-width: 1px 0 0; background: rgba(18,19,21,.92); }
+.fingers #menu header { display: flex; align-items: center; justify-content: space-between; position: sticky; top: 0; z-index: 1; margin: 0 calc(-1*var(--r)) 0 calc(-1*var(--l)); padding: 10px var(--r) 8px var(--l); background: rgb(24,25,27); font-size: 16px; }
+.fingers .grid { gap: 8px; }
+@media (orientation: landscape) {
+  .fingers #menu { top: 0; right: auto; width: min(420px, 62vw); max-height: none; height: 100dvh; padding: 0 14px calc(var(--b) + 8px) var(--l); border-radius: 0; border-width: 0 1px 0 0; }
+  .fingers #menu header { margin-right: -14px; padding: max(10px, env(safe-area-inset-top)) 14px 8px var(--l); }
+  .fingers #speed { top: calc(var(--t) - 2px); }
+  .fingers #steer { width: min(34vw, 270px); height: 104px; }
+  #pedals { grid-template: "hand brake gas" 104px / 74px 78px 90px; }
+  #hand { width: auto; align-self: end; height: 62px; justify-self: stretch; }
+}
+@media (max-width: 560px) { #what { width: 100%; text-align: center; } }
+@media (max-width: 380px) { .round.wide span { display: none; } .round.wide { width: var(--hit); padding: 0; } }
+@media (prefers-reduced-motion: reduce) { #toast { transition: none; } }

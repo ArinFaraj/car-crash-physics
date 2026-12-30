@@ -3,10 +3,13 @@ import {EffectComposer} from 'three/addons/postprocessing/EffectComposer.js';
 import {RenderPass} from 'three/addons/postprocessing/RenderPass.js';
 import {UnrealBloomPass} from 'three/addons/postprocessing/UnrealBloomPass.js';
 import {ShaderPass} from 'three/addons/postprocessing/ShaderPass.js';
-import {loadCar, CarView, foldPicture, toView} from './car.js';
-import {loadSky, makeGround, concrete, boxGeo, Smoke, Marks} from './world.js';
+import {loadCar, CarView, foldPicture, toView, turnOf} from './car.js';
+import {makeGround, concrete, boxGeo, rampMesh, barrelMesh, Smoke, Marks} from './world.js';
+import {makeSky, SUN, SKY_SCALE} from './sky.js';
 import {Plates, Decals, Flecks} from './effects.js';
 import {Stamps, CarScars, WallScars} from './scars.js';
+import {Controls} from './controls.js';
+import {Recorder, read, pack, unpack} from './moment.js';
 
 const $ = id => document.getElementById(id), V = THREE.Vector3;
 const hash = new URLSearchParams(location.hash.slice(1)), num = (k, d) => hash.has(k) ? +hash.get(k) : d;
@@ -17,11 +20,12 @@ addEventListener('error', e => fail(e.error || e.message)); addEventListener('un
 const PAINTS = {red: [0.46, 0.012, 0.008, 0.25, 0.34], blue: [0.012, 0.075, 0.30, 0.55, 0.33], silver: [0.50, 0.50, 0.52, 0.85, 0.34], white: [0.62, 0.61, 0.59, 0, 0.4], black: [0.007, 0.007, 0.009, 0.3, 0.36], green: [0.018, 0.085, 0.045, 0.5, 0.34], orange: [0.72, 0.17, 0.012, 0.2, 0.36]};
 // How much push (kg m/s) one piece of each kind takes.
 const COST = {plates: 80, glass: 130, sparks: 60, debris: 3600, bits: 13000, oil: 9000, dust: 300};
-const SUN = 2.6, SKY = 0.95, EXPOSURE = 0.74, SKY_TURN = 2.2;
+const LIGHT = 2.6, SKY = 0.95, EXPOSURE = 0.74, SLOW = 1/8;
+const fingers = matchMedia('(pointer: coarse)').matches, lite = hash.has('lite') ? hash.get('lite') !== '0' : fingers;
 
 const renderer = new THREE.WebGLRenderer({canvas: $('c'), antialias: false, powerPreference: 'high-performance'});
 renderer.shadowMap.enabled = true; renderer.shadowMap.type = THREE.PCFShadowMap; renderer.toneMapping = THREE.NoToneMapping;
-const scene = new THREE.Scene(), camera = new THREE.PerspectiveCamera(42, 1, 0.08, 1500);
+const scene = new THREE.Scene(), camera = new THREE.PerspectiveCamera(42, 1, 0.08, 2500);
 
 const GRADE = {
   uniforms: {tDiffuse: {value: null}, rush: {value: 0}, tDepth: {value: null}, back: {value: new THREE.Matrix4()}, prev: {value: new THREE.Matrix4()}, carInv: {value: new THREE.Matrix4()}, carWas: {value: new THREE.Matrix4()}, blur: {value: 0}, exposure: {value: 1}, time: {value: 0}, aspect: {value: 1}},
@@ -42,10 +46,10 @@ const GRADE = {
       vec3 c = smear()*exposure;
       c = max(curve(c*2.0)/curve(vec3(6.0)), 0.0);
       float l = dot(c, vec3(0.2126, 0.7152, 0.0722));
-      c = mix(vec3(l), c, 0.97);
-      c *= mix(vec3(0.99, 0.985, 1.05), vec3(1.055, 0.995, 0.935), smoothstep(0.03, 0.5, l));
+      c = mix(vec3(l), c, 1.08);
+      c *= mix(vec3(0.99, 0.99, 1.03), vec3(1.025, 1.0, 0.965), smoothstep(0.03, 0.5, l));
       vec2 q = (vUv - 0.5)*vec2(mix(1.0, aspect, 0.4), 1.0);
-      c *= 1.0 - 0.60*smoothstep(0.26, 0.92, length(q));
+      c *= 1.0 - 0.38*smoothstep(0.34, 0.98, length(q));
       c *= 1.0 - 0.75*rush*smoothstep(0.5, 2.5, length(vUv*2.0 - 1.0));
       c = mix(c*12.92, 1.055*pow(max(c, 1e-5), vec3(1.0/2.4)) - 0.055, step(0.0031308, c));
       c = mix(c, c*c*(3.0 - 2.0*c), 0.30)*0.975 + 0.012;
@@ -58,37 +62,37 @@ function keepPace(ms){
   if (document.hidden || ms > 200){ pace.length = 0; return; }
   if (pace.push(ms) < 50) return;
   const mean = pace.reduce((a, b) => a + b)/50, fast = pace.sort((a, b) => a - b)[8] < 10; pace.length = 0;
-  const want = fast ? 9.5 : 18.5, floor = fast ? 0.8 : 0.6;
+  const want = fast ? 9.5 : 18.5, floor = lite ? 0.45 : fast ? 0.8 : 0.6;
   if (mean > want && sharp > floor){ sharp = Math.max(floor, sharp*Math.max(0.85, Math.sqrt(want*0.9/mean))); size(); }
 }
 function size(){
-  const w = innerWidth, h = innerHeight; let r = Math.min(num('scale', devicePixelRatio), 2);
+  const w = innerWidth, h = innerHeight; let r = Math.min(num('scale', devicePixelRatio), lite ? 1.75 : 2);
   sharp = Math.max(sharp, 0.6/Math.max(r, 1)); r *= sharp; renderer.setPixelRatio(r); renderer.setSize(w, h, false); composer.setPixelRatio(r); composer.setSize(w, h); depthRT.setSize(Math.round(w*r), Math.round(h*r)); smoke.mat.uniforms.res.value.set(w*r, h*r);
   camera.aspect = w/h; camera.updateProjectionMatrix(); grade.uniforms.aspect.value = w/h;
 }
 
-const keys = {}, orbit = {yaw: num('yaw', 0.7), pitch: num('pitch', 0.16), dist: num('dist', 6.4), on: true};
 let state, mine, other, sun, ground, folds, stamps, smoke, plates, decals, flecks, marks, walls, lot, scars = [];
-let model = '', paint = 'red', owed = {}, slow = false, lattice = false, last = 0, shake = 0, stick = 0, hardest = 0, aimSet = false, busy = false;
-const aim = new V(), cars = {}, velocity = new V(), before = new V();
-
-function input(dt){
-  const gas = keys.KeyW || keys.ArrowUp ? 1 : 0, brk = keys.KeyS || keys.ArrowDown ? 1 : 0, hb = !!keys.Space;
-  for (const p of navigator.getGamepads ? navigator.getGamepads() : []){
-    if (!p) continue;
-    const q = JSON.parse(simPad(p.axes[0] || 0, -(p.axes[1] || 0), p.buttons[6]?.value || 0, p.buttons[7]?.value || 0));
-    if (q.stick || q.gas || q.brake) return {stick: q.stick, y: q.stickY, gas: q.gas, brk: q.brake, hb: hb || p.buttons[5]?.value > 0.5};
-  }
-  const to = (keys.KeyD || keys.ArrowRight ? 1 : 0) - (keys.KeyA || keys.ArrowLeft ? 1 : 0);
-  stick += (to - stick)*Math.min(1, dt*12);
-  return {stick, y: 0, gas, brk, hb};
-}
+let model = '', paint = 'red', owed = {}, slow = false, lattice = false, last = 0, shake = 0, hardest = 0, busy = false, paused = false, late = 0, again = null, replay = null, controls, props = [], cement, seeThrough;
+const cars = {}, velocity = new V(), before = new V(), tape = new Recorder();
 
 function restart(){
   was.ok = false; mine.reset(); other.reset(); smoke.clear(); plates.clear(); decals.clear(); flecks.clear(); marks.clear(); for (const s of scars) s.clear(); walls.clear();
-  owed = {}; aimSet = false; hardest = 0; stick = 0; before.set(NaN, 0, 0);
+  owed = {}; hardest = 0; late = 0; before.set(NaN, 0, 0);
 }
-function test(name){ simTest(name, +$('kmh').value); restart(); }
+function begin(name, kmh){
+  if (name) simTest(name, kmh); else simSelect(model);
+  restart(); tape.start({car: model, paint, test: name, kmh}); again = name && {name, kmh}; hold(false);
+  $('last').textContent = name ? `${first(name)} ${kmh}` : 'Reset';
+}
+/// A stunt first runs at the speed it is made for, after that at the speed on the slider.
+function run(name){
+  if (lot.stunts[name] && again?.name !== name){ $('kmh').value = lot.stunts[name]; showSpeed(); }
+  begin(name, +$('kmh').value); if (document.body.classList.contains('fingers')) menu(false);
+}
+const first = t => t[0].toUpperCase() + t.slice(1);
+const showSpeed = () => { $('kmhv').textContent = $('kmh').value + ' km/h'; };
+const mend = () => { simRepair(); restart(); };
+function hold(on){ paused = on; $('pause').classList.toggle('on', on); $('pause').querySelector('use').setAttribute('href', on ? '#i-play' : '#i-pause'); }
 
 async function pick(name){
   busy = true; model = name; simSelect(name);
@@ -98,15 +102,18 @@ async function pick(name){
   simSelect(name); mine = new CarView(0, loaded, JSON.parse(simCage(0)), folds, PAINTS[paint], scene); other = new CarView(1, loaded, JSON.parse(simCage(1)), folds, PAINTS[paint === 'silver' ? 'white' : 'silver'], scene);
   scene.add(mine.root, other.root); scars = [new CarScars(renderer, mine, stamps), new CarScars(renderer, other, stamps)];
   breakable(mine, () => velocity.clone()); breakable(other, () => new V()); for (const c of [mine, other]) c.showLattice(lattice);
-  for (const b of $('cars').children) b.classList.toggle('on', b.dataset.car === name); restart(); busy = false;
+  for (const b of $('cars').children) b.classList.toggle('on', b.dataset.car === name); begin(null, 0); busy = false;
 }
 
-function step(dt){
-  const i = input(dt); simCam((keys.KeyE ? 1 : 0) - (keys.KeyQ ? 1 : 0), 1, false);
-  state = JSON.parse(simStep(i.stick, i.y, i.gas, i.brk, i.hb, dt, true));
-  mine.update(state, dt); other.update(state.other, dt); mine.lamps(true, state.brake > 0.05); other.lamps(false, false);
-  const p = new V(...toView(state.x, state.y, state.z)); velocity.copy(p).sub(before).divideScalar(Math.max(dt, 1e-4)); before.copy(p); if (!(velocity.length() < 90)) velocity.set(0, 0, 0);
-  effects(dt); smoke.update(dt, camera.position); plates.update(dt); decals.update(dt); flecks.update(dt);
+const IDLE = {stick: 0, y: 0, gas: 0, brk: 0, hb: false};
+/// Moves everything on by [dt] and the camera by [view]. The camera also turns while time stands still.
+function step(dt, i = IDLE, view = dt){
+  state = JSON.parse(simStep(i.stick, i.y, i.gas, i.brk, i.hb, dt, view)); if (dt > 0){
+    mine.update(state, dt); other.update(state.other, dt); mine.lamps(true, state.brake > 0.05); other.lamps(false, false);
+    state.props.forEach((q, n) => { props[n].position.set(...toView(q[0], q[1], q[2])); props[n].quaternion.copy(turnOf(q.slice(3))); });
+    const p = new V(...toView(state.x, state.y, state.z)); velocity.copy(p).sub(before).divideScalar(Math.max(dt, 1e-4)); before.copy(p); if (!(velocity.length() < 90)) velocity.set(0, 0, 0);
+    effects(dt); smoke.update(dt, camera.position); plates.update(dt); decals.update(dt); flecks.update(dt);
+  }
 }
 
 const ball = s => new V(Math.random() - 0.5, Math.random() - 0.5, Math.random() - 0.5).normalize().multiplyScalar(s), r = () => Math.random() - 0.5;
@@ -115,7 +122,7 @@ const due = (k, x) => { owed[k] = (owed[k] || 0) + x; const n = Math.floor(owed[
 function effects(dt){
   const w = state.wreck, fast = velocity.length(); hardest = Math.max(hardest, w.hitSpeed);
   state.wheels.forEach((q, i) => {
-    const hub = new V(...toView(...q.hub)).applyMatrix4(mine.root.matrix); hub.y = 0.02;
+    const hub = new V(...toView(...q.touch)); hub.y += 0.004;
     const slip = q.contact && !q.gone && q.x > 0.6 ? Math.min(1, Math.max(Math.abs(q.slip)*1.6, Math.abs(q.slipLat)*2.2)) : 0;
     marks.add(i, hub, slip > 0.22 && fast > 0.8 ? Math.min(0.62, slip*0.75) : 0);
     if (slip > 0.35 && Math.random() < dt*30*slip*Math.min(1, fast/4)) smoke.add(hub.clone().add(new V(r()*0.3, 0.1, r()*0.3)), velocity.clone().multiplyScalar(0.22).add(new V(r(), 0.5, r())), 0.20, 0.9, 1.0 + Math.random()*1.2, 0.24*slip);
@@ -124,7 +131,7 @@ function effects(dt){
   if (w.impulse > 250) crash(hit, velocity, w.impulse, onStone(hit));
   else if (w.impulse > 40 && fast > 4) flecks.sparks(hit, velocity, due('sparks', Math.min(5, w.impulse/40)), 3);
   if (w.impulse > 20){
-    const e = mine.root.matrix.elements, close = lot.solids.filter(s => { const at = toView(...s.at); return Math.hypot(at[0] - e[12], at[2] - e[14]) < (s.radius || Math.hypot(s.half[0], s.half[1])) + 4; });
+    const e = mine.root.matrix.elements, close = lot.blocks.filter(s => { const at = toView(...s.at); return Math.hypot(at[0] - e[12], at[2] - e[14]) < (s.radius || Math.hypot(s.half[0], s.half[1])) + 4; });
     walls.mark(scars[0].meet(p => { for (const s of close){ const f = walls.face(s, p); if (f) return f; } return null; }, dt), dt, mine.paint);
   } else scars[0].last = null;
   const o = state.other.wreck;
@@ -140,9 +147,9 @@ function effects(dt){
   shake *= Math.exp(-6*dt);
 }
 
-const onStone = p => lot.solids.some(s => { const at = toView(...s.at); return !s.radius && s.mesh.visible && Math.hypot(p.x - at[0], p.z - at[2]) < Math.hypot(s.half[0], s.half[1]) + 0.8; });
+const onStone = p => lot.blocks.some(s => { const at = toView(...s.at); return !s.radius && s.mesh.visible && Math.hypot(p.x - at[0], p.z - at[2]) < Math.hypot(s.half[0], s.half[1]) + 0.8; });
 function block(p, v, pad = 0.03){
-  for (const s of lot.solids){
+  for (const s of lot.blocks){
     const at = toView(...s.at); if (!s.mesh.visible || p.y > at[1] + (s.radius ? s.height/2 : s.half[2])) continue;
     const dx = p.x - at[0], dz = p.z - at[2], c = Math.cos(s.yaw || 0), n = Math.sin(s.yaw || 0); let nx, nz, deep;
     if (s.radius){ const l = Math.hypot(dx, dz) || 1; deep = s.radius + pad - l; nx = dx/l; nz = dz/l; }
@@ -179,55 +186,34 @@ function breakable(car, speed){
   car.onLens = (lamp, p) => { const v = speed(); flecks.lens(p, v, lamp > 2 ? [0.9, 0.05, 0.05] : [0.85, 0.87, 0.9]); if (lamp < 3) decals.drop('glass', p, v.multiplyScalar(0.4)); };
 }
 
-const gapTo = [];
-function readWalls(){
-  gapTo.length = 0;
-  for (const s of lot.solids) if (s.mesh.visible) gapTo.push({inv: s.mesh.matrixWorld.clone().invert(), half: s.radius ? new V(s.radius, s.height/2, s.radius) : new V(s.half[0], s.half[2], s.half[1]), thin: !!s.radius});
-  if (other.root.visible) gapTo.push({inv: other.root.matrix.clone().invert(), half: new V(1, 0.75, 2.75), thin: false});
-}
-// How far a line from a to b gets before it comes within pad of a wall, 0 to 1.
-function clear(a, b, pad){
-  let far = 1;
-  for (const w of gapTo){
-    const p = a.clone().applyMatrix4(w.inv), q = b.clone().applyMatrix4(w.inv); let lo = 0, hi = 1;
-    if (w.thin){ if (Math.hypot(q.x, q.z) < w.half.x + pad) far = Math.min(far, 0.9); continue; }
-    for (const k of ['x', 'y', 'z']){
-      const h = w.half[k] + pad, d = q[k] - p[k];
-      if (Math.abs(d) < 1e-6){ if (Math.abs(p[k]) > h) hi = -1; continue; }
-      const u = (-h - p[k])/d, v = (h - p[k])/d; lo = Math.max(lo, Math.min(u, v)); hi = Math.min(hi, Math.max(u, v));
-    }
-    if (lo < hi && lo > 0) far = Math.min(far, lo);
+// Whether a wall stands between two points.
+function between(wall, a, b){
+  const inv = wall.matrixWorld.clone().invert(), p = a.clone().applyMatrix4(inv), q = b.clone().applyMatrix4(inv), h = wall.userData.half; let lo = 0, hi = 1;
+  for (const k of ['x', 'y', 'z']){
+    const d = q[k] - p[k], w = h[k] + 0.2; if (Math.abs(d) < 1e-6){ if (Math.abs(p[k]) > w) return false; continue; }
+    const u = (-w - p[k])/d, v = (w - p[k])/d; lo = Math.max(lo, Math.min(u, v)); hi = Math.min(hi, Math.max(u, v));
   }
-  return far;
+  return lo < hi;
 }
-let sidestep = 0, reach = 1;
-function look(dt){
-  const c = state.cam, centre = new V(0, 0.02, 0).applyMatrix4(mine.root.matrix);
-  readWalls();
-  if (orbit.on){
-    const first = !aimSet; if (first){ aim.copy(centre); aimSet = true; } else aim.lerp(centre, 1 - Math.exp(-14*dt));
-    const f = new V(0, 0, -1).transformDirection(mine.root.matrix), heading = Math.atan2(f.x, f.z), k = Math.cos(orbit.pitch);
-    const eye = turn => { const a = orbit.yaw + heading + turn; return new V(aim.x + Math.sin(a)*k*orbit.dist, Math.max(0.16, aim.y + Math.sin(orbit.pitch)*orbit.dist), aim.z + Math.cos(a)*k*orbit.dist); };
-    let want = 0, best = 0;
-    for (let i = 0; i <= 50 && best < 1; i++) for (const side of [1, -1]){ const t = side*i*Math.PI/50, free = clear(aim, eye(t), 0.5); if (free > best){ best = free; want = t; } }
-    sidestep = first ? want : sidestep + Math.atan2(Math.sin(want - sidestep), Math.cos(want - sidestep))*(1 - Math.exp(-5*dt));
-    camera.position.copy(eye(sidestep)); camera.fov = num('fov', 38);
-  } else camera.position.set(...toView(...c.eye));
-  camera.up.set(0, 1, 0); const from = orbit.on ? aim : centre, open = clear(from, camera.position, 0.3);
-  reach = open < reach ? open : reach + (open - reach)*(1 - Math.exp(-4*dt)); if (reach < 0.999) camera.position.lerpVectors(from, camera.position, reach);
-  if (orbit.on) camera.lookAt(aim.x, aim.y - 0.05, aim.z); else { camera.lookAt(new V(...toView(...c.target))); camera.rotateZ(-c.roll); camera.fov = c.fov; }
-  if (shake > 0.01){ const t = performance.now()/1000; camera.position.x += Math.sin(t*61)*0.025*shake; camera.position.y += Math.sin(t*77)*0.02*shake; }
+function look(){
+  const c = state.cam, from = new V(...toView(...c.pivot)), ahead = new V(...toView(...c.target)); camera.position.set(...toView(...c.eye)); ahead.sub(camera.position);
+  camera.position.y = Math.max(c.floor + 0.22, camera.position.y);
+  for (const w of lot.blocks) if (!w.radius) w.mesh.material = between(w.mesh, from, camera.position) ? seeThrough : cement;
+  if (shake > 0.01 && !paused){ const t = performance.now()/1000; camera.position.x += Math.sin(t*61)*0.025*shake; camera.position.y += Math.sin(t*77)*0.02*shake; }
+  camera.up.set(0, 1, 0); camera.lookAt(ahead.add(camera.position)); camera.rotateZ(-c.roll);
+  // A tall narrow screen would cut the car off on both sides.
+  const tall = Math.tan(num('fov', c.fov)*Math.PI/360), wide = Math.tan(21*Math.PI/180)/camera.aspect; camera.fov = 2*Math.atan(Math.min(1.05, Math.max(tall, wide)))*180/Math.PI;
   camera.updateProjectionMatrix(); camera.updateMatrixWorld();
-  const near = centre.clone().setY(0); sun.target.position.copy(near); sun.position.copy(near).addScaledVector(sun.userData.dir, 40); sun.target.updateMatrixWorld();
+  const near = centreOf(mine).setY(0); sun.target.position.copy(near); sun.position.copy(near).addScaledVector(sun.userData.dir, 60); sun.target.updateMatrixWorld();
   [mine, other].forEach((v, i) => { const e = v.root.matrix.elements; ground.u.spots.value[i].set(0.84, 2.2, 0, 0); ground.u.spotAt.value[i].set(centreOf(v).x, centreOf(v).z, Math.atan2(e[8], e[10]), Math.max(0, e[5])); });
 }
 const centreOf = c => new V(0, 0, 0).applyMatrix4(c.root.matrix);
 
-const hidden = [], swapped = [], flat = new THREE.MeshBasicMaterial({colorWrite: false}), was = {vp: new THREE.Matrix4(), car: new THREE.Matrix4(), ok: false}; let paused = false;
+const hidden = [], swapped = [], flat = new THREE.MeshBasicMaterial({colorWrite: false}), was = {vp: new THREE.Matrix4(), car: new THREE.Matrix4(), ok: false};
 function draw(now){
   grade.uniforms.time.value = (now/1000) % 7;
   const driving = velocity.length() > 2 && !paused;
-  if (smoke.list.length || driving){
+  if (smoke.list.length || driving && !lite){
     smoke.mesh.visible = false; scene.traverse(o => { if (!o.isMesh || !o.visible) return; if (o.material.transparent){ o.visible = false; hidden.push(o); } else { swapped.push([o, o.material]); o.material = o.customDepthMaterial || (o.isInstancedMesh ? o.material : flat); } });
     const bg = scene.background, sh = renderer.shadowMap.autoUpdate; scene.background = null; renderer.shadowMap.autoUpdate = false;
     renderer.setRenderTarget(depthRT); renderer.clear(); renderer.render(scene, camera); renderer.setRenderTarget(null);
@@ -236,13 +222,13 @@ function draw(now){
   }
   const g = grade.uniforms, vp = new THREE.Matrix4().multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
   g.tDepth.value = depthRT.depthTexture; g.back.value.copy(vp).invert(); g.carInv.value.copy(mine.root.matrix).invert(); g.prev.value.copy(was.vp); g.carWas.value.copy(was.car);
-  g.blur.value = driving && was.ok ? 0.5 : 0; g.rush.value = orbit.on ? 0 : state.cam.vignette;
+  g.blur.value = driving && was.ok && !lite ? 0.5 : 0; g.rush.value = state.cam.watching ? 0 : state.cam.vignette;
   composer.render();
   was.vp.copy(vp); was.car.copy(mine.root.matrix); was.ok = !paused;
 }
 function tell(){
   const w = state.wreck, whole = w.glass.filter(g => g === 'intact').length, off = state.panels.filter(p => p.fallen).length + state.loose.length;
-  $('spd').textContent = Math.round(Math.abs(state.speed)*3.6); $('gear').textContent = 'km/h, gear ' + (state.gear < 0 ? 'R' : state.gear);
+  $('spd').textContent = Math.round(Math.abs(state.speed)*3.6); $('gear').textContent = 'km/h, ' + (state.gear < 0 ? 'reverse' : 'gear ' + state.gear); if (!document.body.classList.contains('menu')) return;
   const rows = [['Deepest dent', (w.dent*100).toFixed(0) + ' cm'], ['Hardest hit', (hardest*3.6).toFixed(0) + ' km/h'], ['Windows whole', whole + ' of ' + w.glass.length], ['Parts lost', off], ['Engine', w.engine >= 1000 ? 'dead' : Math.round(100 - w.engine/10) + ' %']];
   $('told').innerHTML = rows.map(([a, b]) => `<dt>${a}</dt><dd>${b}</dd>`).join('');
 }
@@ -250,71 +236,126 @@ function frame(now){
   requestAnimationFrame(frame); if (busy) return;
   if (last) keepPace(now - last);
   const real = last ? Math.min(0.1, (now - last)/1000) : 1/60; last = now;
-  step(slow ? real/8 : real); look(real); draw(now); tell();
+  const c = controls.camera(real); simCam(c.yaw, c.pitch, c.zoom, c.held);
+  let ms = 0, i = IDLE; const wants = controls.drive(real);
+  if (paused && !replay && (wants.gas || wants.brk)) hold(false);
+  if (!paused){
+    late += real*1000*(slow ? SLOW : 1); if (late > 66) late = 33;
+    if (replay) ({ms, i} = nextOf(replay)); else { ms = Math.min(33, Math.floor(late), Math.max(5, Math.round(BUDGET/cost))); if (ms){ late -= ms; i = tape.take(ms, wants); } }
+  }
+  const since = performance.now(); step(ms/1000, i, real);
+  // On a slow machine a hard crash runs in slow motion instead of in jumps.
+  if (ms > 4){ const took = (performance.now() - since)/ms; cost += (took - cost)*(took > cost ? 0.5 : 0.15); }
+  look(); draw(now); tell();
 }
+
+// A replay runs on the frames it was driven in.
+function nextOf(r){
+  if (r.at >= r.frames.length){ hold(true); return {ms: 0, i: IDLE}; }
+  if (late < r.frames[r.at][0]) return {ms: 0, i: IDLE};
+  const i = pop(r); late -= i.ms; return {ms: i.ms, i};
+}
+function pop(r){ if (r.at && read(r.frames[r.at - 1]).repair) mend(); return read(r.frames[r.at++]); }
+const TAIL = 5000, BUDGET = 26;
+let cost = 0.2;
+async function play(){
+  busy = true; $('note').textContent = 'Loading the replay...'; $('note').style.display = 'grid'; const r = replay, a = r.about; begin(a.test, a.kmh); r.at = 0;
+  let left = r.frames.reduce((s, f) => s + f[0], 0), since = performance.now();
+  while (left > TAIL && r.at < r.frames.length){
+    const i = pop(r); step(i.ms/1000, i); left -= i.ms;
+    if (performance.now() - since > 60){ await new Promise(done => setTimeout(done)); since = performance.now(); }
+  }
+  if (!state) step(0); simFace(...a.cam); step(0, IDLE, 1/60); $('note').style.display = 'none'; last = 0; late = 0; busy = false;
+}
+async function openMoment(text){
+  replay = await unpack(text); replay.at = 0; const a = replay.about; if (PAINTS[a.paint]) paint = a.paint; await pick(a.car); document.body.classList.add('replaying');
+  $('what').textContent = `Replay: ${a.car}, ${a.test ? `${a.test} ${a.kmh} km/h` : 'free drive'}`; $('replay').hidden = false; menu(false); await play();
+}
+function leave(){ replay = null; $('replay').hidden = true; document.body.classList.remove('replaying'); history.replaceState(null, '', location.pathname); hold(false); }
+async function save(){
+  if (replay) return toast('This already is a replay. Its link is in the address bar.');
+  if (tape.full) return toast('Too long to save. Press Reset and do it again.'); if (!tape.frames.length) return toast('Nothing has happened yet.');
+  const url = `${location.origin}${location.pathname}#moment=${await pack({...tape.about, cam: JSON.parse(simView())}, tape.frames)}`, text = `Link copied. It replays the last ${Math.max(1, Math.round(Math.min(tape.seconds, TAIL/1000)))} s.`; window.lastMoment = url;
+  if (fingers && navigator.share) return navigator.share({title: document.title, url}).catch(() => {});
+  try { await navigator.clipboard.writeText(url); toast(text); } catch { prompt('Copy this link', url); }
+}
+let toasting = 0;
+function toast(text){ $('toast').textContent = text; $('toast').classList.add('on'); clearTimeout(toasting); toasting = setTimeout(() => $('toast').classList.remove('on'), 4000); }
+
+const whole = () => document.fullscreenElement || document.webkitFullscreenElement;
+function fullScreen(){
+  const d = document, e = d.documentElement; if (whole()) return (d.exitFullscreen || d.webkitExitFullscreen).call(d);
+  const ask = e.requestFullscreen || e.webkitRequestFullscreen; if (!ask) return toast('This browser has no full screen. On an iPhone tap Share, then Add to Home Screen, and open it from there.');
+  Promise.resolve(ask.call(e, {navigationUI: 'hide'})).catch(() => toast('The browser did not allow full screen.'));
+}
+function menu(on){ document.body.classList.toggle('menu', on); $('open').setAttribute('aria-expanded', on); }
 
 async function boot(){
   if (!window.simIsReady) await new Promise(done => { window.simReady = done; });
-  const sky = await loadSky(scene, 'sky/wide_street_01.webp', SKY_TURN); scene.environmentIntensity = SKY*sky.scale;
-  sun = new THREE.DirectionalLight(new THREE.Color(1.0, 0.90, 0.76), SUN*Math.PI); sun.userData.dir = sky.dir;
-  sun.castShadow = true; sun.shadow.mapSize.set(4096, 4096); sun.shadow.bias = -0.0004; sun.shadow.normalBias = 0.012;
-  Object.assign(sun.shadow.camera, {left: -8, right: 8, top: 8, bottom: -8, near: 1, far: 90}); scene.add(sun, sun.target);
-  ground = makeGround(sky, SKY_TURN, 'tex/'); scene.add(ground.mesh); folds = foldPicture();
+  const sky = makeSky(renderer, scene, lite ? 2048 : 4096); scene.environmentIntensity = SKY*SKY_SCALE;
+  sun = new THREE.DirectionalLight(new THREE.Color(1.0, 0.91, 0.78), LIGHT*Math.PI); sun.userData.dir = SUN;
+  sun.castShadow = true; sun.shadow.mapSize.setScalar(lite ? 2048 : 4096); sun.shadow.bias = -0.0004; sun.shadow.normalBias = 0.012;
+  Object.assign(sun.shadow.camera, {left: -8, right: 8, top: 8, bottom: -8, near: 1, far: 130}); scene.add(sun, sun.target);
+  ground = makeGround(sky, 'tex/'); scene.add(ground.mesh); folds = foldPicture();
 
-  const names = JSON.parse(simInit()).map(m => m.model); lot = JSON.parse(simLot());
-  const cement = concrete('tex/'), steel = new THREE.MeshStandardMaterial({color: 0x8b8d8c, metalness: 0.8, roughness: 0.45});
+  const names = JSON.parse(simInit()).map(m => m.model); lot = JSON.parse(simLot()); lot.blocks = lot.solids.filter(s => !s.grid);
+  cement = concrete('tex/'); seeThrough = cement.clone(); Object.assign(seeThrough, {transparent: true, opacity: 0.16, depthWrite: false});
+  const steel = new THREE.MeshStandardMaterial({color: 0x8b8d8c, metalness: 0.8, roughness: 0.45});
   for (const s of lot.solids){
+    if (s.grid){ const m = rampMesh(s, cement); m.castShadow = m.receiveShadow = true; m.visible = !hash.has('clear'); scene.add(m); s.mesh = m; continue; }
     const m = s.radius ? new THREE.Mesh(new THREE.CylinderGeometry(s.radius, s.radius, s.height, 28), steel) : new THREE.Mesh(boxGeo(s.half[0]*2, s.half[2]*2, s.half[1]*2, 3), cement);
-    m.position.set(...toView(...s.at)); if (s.yaw) m.rotation.y = s.yaw; m.castShadow = m.receiveShadow = true; m.visible = !hash.has('clear'); scene.add(m); s.mesh = m;
+    m.position.set(...toView(...s.at)); if (s.yaw) m.rotation.y = s.yaw; m.castShadow = m.receiveShadow = true; m.visible = !hash.has('clear'); scene.add(m); s.mesh = m; if (!s.radius) m.userData.half = new V(s.half[0], s.half[2], s.half[1]);
   }
-  smoke = new Smoke(scene, sky.dir); smoke.mat.uniforms.light.value.setRGB(1.25, 1.18, 1.08); smoke.mat.uniforms.shade.value.setRGB(0.55, 0.58, 0.64);
-  plates = new Plates(scene, ground.u, block); decals = new Decals(scene, ground.u, block); flecks = new Flecks(scene, sky.dir); marks = new Marks(scene); stamps = new Stamps(renderer); walls = new WallScars(renderer, scene, stamps);
+  props = lot.props.map((_, i) => { const m = barrelMesh(i); m.castShadow = m.receiveShadow = true; scene.add(m); return m; });
+  smoke = new Smoke(scene, SUN); smoke.mat.uniforms.light.value.setRGB(1.25, 1.18, 1.08); smoke.mat.uniforms.shade.value.setRGB(0.55, 0.58, 0.64);
+  plates = new Plates(scene, ground.u, block); decals = new Decals(scene, ground.u, block); flecks = new Flecks(scene, SUN); marks = new Marks(scene); stamps = new Stamps(renderer); walls = new WallScars(renderer, scene, stamps);
 
   depthRT = new THREE.WebGLRenderTarget(4, 4, {type: THREE.UnsignedByteType}); depthRT.depthTexture = new THREE.DepthTexture(4, 4, THREE.UnsignedIntType); smoke.mat.uniforms.depth.value = depthRT.depthTexture;
-  composer = new EffectComposer(renderer, new THREE.WebGLRenderTarget(4, 4, {type: THREE.HalfFloatType, samples: 4})); composer.addPass(new RenderPass(scene, camera));
-  const bloom = new UnrealBloomPass(new THREE.Vector2(4, 4), 0.10, 0.75, 1.0), full = bloom.setSize.bind(bloom); bloom.setSize = (w, h) => full(w/2, h/2); composer.addPass(bloom);
+  composer = new EffectComposer(renderer, new THREE.WebGLRenderTarget(4, 4, {type: THREE.HalfFloatType, samples: lite ? 2 : 4})); composer.addPass(new RenderPass(scene, camera));
+  const bloom = new UnrealBloomPass(new THREE.Vector2(4, 4), 0.10, 0.75, 1.0), full = bloom.setSize.bind(bloom); bloom.setSize = (w, h) => full(w/2, h/2); if (!lite) composer.addPass(bloom);
   grade = new ShaderPass(GRADE); grade.uniforms.exposure.value = EXPOSURE; composer.addPass(grade); addEventListener('resize', size); size();
 
-  if (PAINTS[hash.get('paint')]) paint = hash.get('paint'); if (hash.has('kmh')) $('kmh').value = hash.get('kmh'); lattice = hash.has('lattice'); orbit.on = !hash.has('chase'); if (hash.has('bare')) document.body.classList.add('bare');
+  if (PAINTS[hash.get('paint')]) paint = hash.get('paint'); if (hash.has('kmh')) $('kmh').value = hash.get('kmh'); lattice = hash.has('lattice'); if (hash.has('bare')) document.body.classList.add('bare');
   ui(names); await pick(names.includes(hash.get('car')) ? hash.get('car') : names[0]);
   // All shaders build side by side, one after the other they take twice as long.
-  step(1/60); look(1/60); renderer.setRenderTarget(composer.renderTarget1); const built = renderer.compileAsync(scene, camera); renderer.setRenderTarget(null); await built;
+  step(1/60); look(); renderer.setRenderTarget(composer.renderTarget1); const built = renderer.compileAsync(scene, camera); renderer.setRenderTarget(null); await built;
   if (hash.has('still')) return still();
   // One hidden crash of each kind while loading: the first real one then finds its code and its shaders ready.
-  walls.warm(lot.solids); for (const k of scars) k.warm();
-  for (const [name, speed] of [['wall', 110], ['car side', 90]]){ simTest(name, speed); restart(); for (let i = 0; i < 30; i++){ step(1/60); look(1/60); if (i % 10 === 9){ draw(i); await new Promise(done => setTimeout(done)); } } }
-  simSelect(model); restart(); shake = 0; if (hash.has('test')) test(hash.get('test'));
+  walls.warm(lot.blocks); for (const k of scars) k.warm();
+  for (const [name, speed] of [['wall', 110], ['car side', 90]]){ simTest(name, speed); restart(); for (let i = 0; i < 30; i++){ step(1/60); look(); if (i % 10 === 9){ draw(i); await new Promise(done => setTimeout(done)); } } }
+  simSelect(model); restart(); shake = 0; if (hash.has('moment')) await openMoment(hash.get('moment')); else begin(hash.get('test'), +$('kmh').value);
   $('note').style.display = 'none'; window.demoReady = true; requestAnimationFrame(frame);
 }
 /// #still&test=wall&skip=2 stops the picture two seconds after the start of a test.
 async function still(){
-  $('note').style.display = 'none'; if (hash.has('test')) test(hash.get('test'));
-  for (let i = 0; i < num('skip', 0)*60; i++) step(1/60); step(1/60); look(1); paused = true;
-  for (let n = 0; n < 12; n++){ look(1); draw(n); tell(); await new Promise(done => setTimeout(done, 60)); } window.demoReady = true;
+  $('note').style.display = 'none'; begin(hash.get('test'), +$('kmh').value);
+  if (hash.has('yaw') || hash.has('pitch') || hash.has('zoom')) simLook(num('yaw', 0.9), num('pitch', 0.16), num('zoom', 1));
+  for (let i = 0; i < num('skip', 0)*60; i++) step(1/60); step(1/60); look(); hold(true);
+  for (let n = 0; n < 12; n++){ look(); draw(n); tell(); await new Promise(done => setTimeout(done, 60)); } window.demoReady = true;
 }
 
 function ui(names){
-  const show = $('kmh').oninput = () => { $('kmhv').textContent = $('kmh').value + ' km/h'; }; show();
+  $('kmh').oninput = showSpeed; showSpeed();
   const button = (to, text, act) => { const b = document.createElement('button'); b.textContent = text; b.onclick = () => { if (!busy) act(b); b.blur(); }; $(to).append(b); return b; };
-  for (const n of names) button('cars', n[0].toUpperCase() + n.slice(1), () => pick(n)).dataset.car = n;
-  for (const t of lot.tests) button('tests', t, () => test(t));
-  for (const [k, c] of Object.entries(PAINTS)){ const b = button('paint', '', () => { paint = k; mine.setPaint(c); }); b.style.background = '#' + new THREE.Color(c[0], c[1], c[2]).getHexString(); b.title = b.ariaLabel = k; }
-  const act = {KeyF: () => { simRepair(); restart(); }, KeyR: () => { simSelect(model); restart(); }, KeyT: () => { slow = !slow; $('slow').classList.toggle('on', slow); }, KeyV: () => { orbit.on = !orbit.on; aimSet = false; }, KeyH: () => document.body.classList.toggle('bare'),
-    KeyL: () => { lattice = !lattice; $('lattice').classList.toggle('on', lattice); mine.showLattice(lattice); other.showLattice(lattice); }};
+  for (const n of names) button('cars', first(n), () => { if (replay) leave(); pick(n); }).dataset.car = n;
+  for (const t of lot.tests) button('tests', first(t), () => { if (replay) leave(); run(t); });
+  for (const t of Object.keys(lot.stunts)) button('stunts', first(t), () => { if (replay) leave(); run(t); });
+  const dabs = Object.entries(PAINTS).map(([k, c]) => { const b = button('paint', '', () => { paint = k; mine.setPaint(c); mark(); }); b.style.background = '#' + new THREE.Color(c[0], c[1], c[2]).getHexString(); b.title = b.ariaLabel = k; b.dataset.paint = k; return b; }), mark = () => dabs.forEach(b => b.classList.toggle('on', b.dataset.paint === paint)); mark();
+  const repeat = () => { if (replay) return play().then(() => hold(false)); if (again) begin(again.name, +$('kmh').value); else begin(null, 0); };
+  const slower = () => { slow = !slow; for (const id of ['slow', 'reslow']) $(id).classList.toggle('on', slow); };
+  const act = {KeyF: () => { if (replay) return; mend(); tape.repaired(); }, KeyR: () => { if (replay) leave(); begin(null, 0); }, KeyT: slower, KeyC: () => simBehind(), KeyH: () => document.body.classList.toggle('bare'), KeyP: () => hold(!paused), KeyM: () => menu(!document.body.classList.contains('menu')), Enter: repeat, Escape: () => menu(false),
+    KeyL: () => { lattice = !lattice; $('lattice').classList.toggle('on', lattice); mine.showLattice(lattice); other.showLattice(lattice); step(0); }};
   $('lattice').classList.toggle('on', lattice);
-  for (const [id, k] of [['repair', 'KeyF'], ['reset', 'KeyR'], ['slow', 'KeyT'], ['lattice', 'KeyL']]) $(id).onclick = () => { act[k](); $(id).blur(); };
-  addEventListener('keydown', e => {
-    keys[e.code] = true; if (e.repeat || busy) return; act[e.code]?.();
-    const n = /^Digit([1-9])$/.exec(e.code); if (n && lot.tests[n[1] - 1]) test(lot.tests[n[1] - 1]);
-    if (/^(Space|Arrow)/.test(e.code)) e.preventDefault();
-    if (/^(KeyW|KeyS|ArrowUp|ArrowDown)$/.test(e.code)) orbit.on = false;
-  });
-  addEventListener('keyup', e => { keys[e.code] = false; }); addEventListener('blur', () => { for (const k in keys) keys[k] = false; });
-  let drag = null; const c = $('c');
-  c.addEventListener('pointerdown', e => { drag = [e.clientX, e.clientY]; c.setPointerCapture(e.pointerId); if (!orbit.on){ orbit.on = true; aimSet = false; } });
-  c.addEventListener('pointermove', e => { if (!drag) return; orbit.yaw -= (e.clientX - drag[0])*0.006; orbit.pitch = Math.max(-0.02, Math.min(1.45, orbit.pitch + (e.clientY - drag[1])*0.006)); drag = [e.clientX, e.clientY]; });
-  c.addEventListener('pointerup', () => { drag = null; });
-  c.addEventListener('wheel', e => { e.preventDefault(); orbit.dist = Math.max(1.4, Math.min(30, orbit.dist*Math.exp(e.deltaY*0.001))); }, {passive: false});
+  for (const [id, k] of [['repair', 'KeyF'], ['reset', 'KeyR'], ['slow', 'KeyT'], ['lattice', 'KeyL'], ['pause', 'KeyP'], ['open', 'KeyM'], ['shut', 'Escape'], ['again', 'Enter'], ['rerun', 'Enter'], ['reslow', 'KeyT']]) $(id).onclick = () => { if (!busy) act[k](); $(id).blur(); };
+  for (const [id, f] of [['in', 1/1.35], ['out', 1.35]]) $(id).onclick = () => { controls.zoom *= f; $(id).blur(); };
+  $('save').onclick = () => { save(); $('save').blur(); }; $('full').onclick = () => { fullScreen(); $('full').blur(); }; $('leave').onclick = leave;
+  for (const n of ['fullscreenchange', 'webkitfullscreenchange']) document.addEventListener(n, () => $('full').querySelector('use').setAttribute('href', whole() ? '#i-small' : '#i-full'));
+  if (matchMedia('(display-mode: fullscreen), (display-mode: standalone)').matches && !whole()) $('full').hidden = true;
+  controls = new Controls($('c'), code => {
+    if (busy) return; act[code]?.(); const n = /^Digit([1-9])$/.exec(code); if (n && !replay) run(lot.tests[n[1] - 1]);
+  }, () => { if (!document.body.classList.contains('fingers')){ document.body.classList.add('fingers'); } });
+  $('c').addEventListener('pointerdown', () => { if (document.body.classList.contains('fingers')) menu(false); });
+  document.body.classList.toggle('fingers', fingers); menu(!fingers && innerWidth > 760);
 }
-window.demo = {get mine(){ return mine; }, get other(){ return other; }, get state(){ return state; }, scene, renderer, test};
+window.demo = {get mine(){ return mine; }, get other(){ return other; }, get state(){ return state; }, get tape(){ return tape; }, get replay(){ return replay; }, scene, renderer, camera, run, begin, save, menu};
 boot().catch(fail);

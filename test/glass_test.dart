@@ -28,7 +28,7 @@ final Float64List _box = Float64List.fromList([
 const _cell = [
   [0, 1, 2, 3, 4, 5, 6, 7]
 ];
-const _still = GlassScene(V3.zero, V3.zero, V3.zero, V3.zero, Quat.identity, [], null, null, (V3.zero, V3.zero));
+final _still = GlassScene(V3.zero, V3.zero, V3.zero, V3.zero, Quat.identity, [], null, null, (V3.zero, V3.zero));
 
 // Pulls one upright edge of the box down.
 Float64List _bent(double by) => Float64List.fromList(_box)

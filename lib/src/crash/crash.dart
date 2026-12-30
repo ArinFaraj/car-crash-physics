@@ -18,7 +18,10 @@ class CrashContact {
   double jn = 0;
   double jt = 0;
   V3 push = V3.zero;
-  CrashContact(this.offset, this.wall, this.penetration);
+
+  /// How fast the wall itself moves there.
+  final V3 speed;
+  CrashContact(this.offset, this.wall, this.penetration, {this.speed = V3.zero});
 }
 
 class CrashBody {
@@ -139,20 +142,21 @@ void unsinkFromWalls(CrashBody body, List<CrashContact> contacts, double dt) => 
 void unsinkPairs(List<PairContact> contacts, double dt) => unsink(
     [for (final c in contacts) (a: c.a, b: c.b, ra: c.ra, rb: c.rb, normal: c.normal, depth: c.penetration)], dt);
 
-CrashReport solveCrash(CrashBody body, List<CrashContact> contacts, double dt, double speed) {
+CrashReport solveCrash(CrashBody body, List<CrashContact> contacts, double dt, double speed, {double? restitution}) {
   final report = CrashReport();
   if (contacts.isEmpty) return report;
   final maxSweeps = Tuning.v('crashSweeps').round();
-  final restitution = Tuning.v('crashRestitution');
+  final bounce = restitution ?? Tuning.v('crashRestitution');
   final targets = [
-    for (final c in contacts) contactTarget(c.penetration, body.pointVel(c.offset).dot(c.wall.normal), restitution, dt)
+    for (final c in contacts)
+      contactTarget(c.penetration, (body.pointVel(c.offset) - c.speed).dot(c.wall.normal), bounce, dt)
   ];
   for (var s = 0; s < maxSweeps; s++) {
     var change = 0.0;
     for (var i = 0; i < contacts.length; i++) {
       final c = contacts[i];
       final n = c.wall.normal;
-      final vn = body.pointVel(c.offset).dot(n);
+      final vn = (body.pointVel(c.offset) - c.speed).dot(n);
       final mn = body.effMass(c.offset, n);
       final old = c.jn;
       c.jn = math.max(0.0, c.jn + mn * (targets[i] - vn));
@@ -160,7 +164,7 @@ CrashReport solveCrash(CrashBody body, List<CrashContact> contacts, double dt, d
       c.push = c.push + n * dj;
       if (dj != 0) body.apply(c.offset, n * dj);
 
-      final pv = body.pointVel(c.offset);
+      final pv = body.pointVel(c.offset) - c.speed;
       final vt = pv - n * pv.dot(n);
       final vtl = vt.len;
       if (vtl > 1e-5) {

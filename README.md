@@ -9,7 +9,7 @@ No dependencies, no engine needed.
 The three cars (sedan, hatch, suv) are made up. A program that draws cars from rules made the models in `web/cars`, and
 `tool/make_cars.dart` writes the tables in `data/` that give them their shape, weight and engine.
 
-![Four crashes in the demo](docs/demo.jpg)
+![A jump, a barrel roll and two crashes in the demo](docs/demo.jpg)
 
 ## Try it
 
@@ -23,18 +23,26 @@ dart run tool/build_web.dart
 ```
 
 Then serve the folder `web` with any static file server, for example `npx serve web`. A page opened straight from the disk
-may not load its models. Drive with W A S D or a gamepad, or press 1 to 9 for a set crash at the speed on the slider. F
-repairs, R resets, T is slow motion, V switches the camera, L shows the lattice. Settings also work in the address:
-`index.html#car=suv&test=pole&kmh=80&paint=blue`.
+may not load its models.
+
+- **Computer**: W A S D or a gamepad drives, the mouse turns the camera and the wheel zooms. The menu lists all keys.
+- **Phone or tablet**: steering pad and pedals on the screen, one finger turns the camera, two fingers zoom.
+- **Crashes and stunts** in the menu run at the speed on the slider: walls, posts, other cars, a jump over a parked car, a
+  corkscrew that turns the car over once, bumps, barrels and a half pipe.
+- **The link button** copies an address that replays exactly what just happened. That is the best way to report a crash
+  that looks wrong.
+
+Settings also work in the address: `index.html#car=suv&test=pole&kmh=80&paint=blue`.
 
 ```
 dart run bin/crash.dart suv offset angle 60 100    # crash tests as a table
-dart run tool/sweep.dart                           # 462 crashes from 10 to 200 km/h, about a minute
-dart test                                          # about 15 seconds
+dart run tool/sweep.dart                           # 627 crashes and stunts from 10 to 200 km/h, about a minute
+dart test                                          # about 20 seconds
 ```
 
 The sweep runs every car through every crash and names what cannot be right: energy from nowhere, a car thrown into the
-air, metal inside a wall, parts that keep bending after the crash. A small version of it is part of the tests.
+air or left standing on its nose, metal inside a wall, parts that keep bending or shaking after the crash. A small
+version of it is part of the tests.
 
 ## Use it in another project
 
@@ -67,6 +75,10 @@ Glass that falls out in pieces is optional, because it needs the shape of each w
 `wreck.glaze(panes)` once, then `wreck.moveGlass(dt)` once per frame, and draw the pieces in `wreck.glazing`.
 `web/main.dart` and `web/glass.js` show how.
 
+A ramp is a height over a rectangle, and any function will do:
+`HillSolid(0, 60, 2, 6, (x, y) => 0.1 * (y + 6))`. Loose things to run into are `LooseBody`, passed as `props` to
+`stepAll`.
+
 `io.dart` is the only file that touches the disk. In a browser or a Flutter app pass the table texts yourself:
 `CarData.fromSources({...})` and `DamageData({...})`.
 
@@ -78,8 +90,8 @@ Only want the driving? Use `Car` without `Wreck`: call `car.step(1 / 120)`.
 |---|---|
 | `lib/src/drive` | tyres, suspension, engine, gearbox, differentials, brakes, player steering, chase camera |
 | `lib/src/damage` | the soft lattice and its solver, the sheet metal (`skin.dart`), panels on pins, glass, wheels, engine damage |
-| `lib/src/crash` | joins both: contacts with walls, posts, the ground and other cars, loose parts, how a window breaks (`pane.dart`) and where its pieces go (`glazing.dart`), the test lot |
-| `web` | the demo page in three.js: `car.js` ties a model to the metal and bends it, `engine.js` fills the engine bay, `glass.js` draws broken windows, `effects.js` and `scars.js` do debris and scratches |
+| `lib/src/crash` | joins both: contacts with walls, posts, ramps, the ground and other cars, loose parts (`loose_body.dart`), how a window breaks (`pane.dart`) and where its pieces go (`glazing.dart`), the test lot with its ramps |
+| `web` | the demo page in three.js: `car.js` ties a model to the metal and bends it, `engine.js` fills the engine bay, `glass.js` draws broken windows, `effects.js` and `scars.js` do debris and scratches, `sky.js` paints the sky, `controls.js` reads keys and fingers, `moment.js` packs a replay into a link |
 | `docs/how-it-works.md` | what happens in a crash, step by step |
 | `docs/data.md` | the tables a car needs, for adding your own |
 
@@ -92,11 +104,13 @@ Values you may want to change are named in `lib/src/drive/tuning.dart` and `lib/
 - Car against car is the slow case. While the two cars fold, single frames of the demo can take more than 30 ms.
 - The sheet metal stops at walls, the ground, the tyres and the engine, but not at itself, so deep folds can cross.
 - Tyres stay solid while the body bends.
-- A side hit on a post above 160 km/h folds the car too far, and a car that reverses into a wall that fast ends up to
-  30 cm inside it.
+- A side hit on a post above 160 km/h folds the car too far, a car that reverses into a wall that fast ends up to
+  40 cm inside it, and after a head on crash at such speeds one car can stay propped up on the other.
+- On a slow phone a hard crash runs in slow motion.
+- A replay link made in one kind of browser can end slightly differently in another, because they round differently.
 - No sound and no cracked mirror glass.
 
 ## Credits
 
-Sky (Wide Street 01), asphalt and concrete pictures in `web/sky` and `web/tex` are from [Poly Haven](https://polyhaven.com),
+Asphalt and concrete pictures in `web/tex` are from [Poly Haven](https://polyhaven.com),
 CC0. The page loads [three.js](https://threejs.org) from a CDN.

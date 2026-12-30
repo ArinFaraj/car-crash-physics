@@ -1,15 +1,10 @@
 import * as THREE from 'three';
 import {OCC_PARS, OCC} from './effects.js';
 
-const SUN = new THREE.Vector3(0.4861, 0.7986, 0.3548), SKY_SCALE = 4;
-
-export async function loadSky(scene, url, turn){
-  const t = await new THREE.TextureLoader().loadAsync(url);
-  t.mapping = THREE.EquirectangularReflectionMapping; t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 4;
-  scene.environment = scene.background = t; scene.backgroundIntensity = SKY_SCALE;
-  scene.environmentRotation.set(0, turn, 0); scene.backgroundRotation.set(0, turn, 0);
-  return {texture: t, dir: SUN.clone().applyAxisAngle(new THREE.Vector3(0, 1, 0), turn), scale: SKY_SCALE};
-}
+/// Half the size of the tarred square and its middle, in metres to the right and ahead.
+const PAD = [98, 118, 42, 82];
+/// Where a lane leads up to something, and half its width.
+const LANES = [[46, 2.6], [62, 2.6], [77, 2.3], [92, 2.9], [112, 3.2]];
 
 function noiseMap(){
   const N = 1024, P = 32, data = new Uint16Array(N*N), layers = [[1, 0.5], [2, 0.27], [4, 0.15], [9, 0.08]].map(([k, w]) => ({k, w, p: P*k, v: Float32Array.from({length: P*k*P*k}, Math.random)}));
@@ -24,22 +19,22 @@ function noiseMap(){
   const t = new THREE.DataTexture(data, N, N, THREE.RedFormat, THREE.HalfFloatType); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.minFilter = t.magFilter = THREE.LinearFilter; t.needsUpdate = true; return t;
 }
 
-export function makeGround(sky, turn, base){
+export function makeGround(sky, base){
   const L = new THREE.TextureLoader(), get = (n, c) => { const t = L.load(base + n); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.anisotropy = 16; if (c) t.colorSpace = THREE.SRGBColorSpace; return t; };
   const m = new THREE.MeshStandardMaterial({roughness: 1, metalness: 0});
   const u = {
     dMap: {value: get('asphalt_04_d.webp', true)}, nMap: {value: get('asphalt_04_n.webp')}, rMap: {value: get('asphalt_04_r.webp')},
-    noiseTex: {value: noiseMap()}, skyMap: {value: sky.texture}, skyTurn: {value: turn}, spots: {value: [new THREE.Vector4(), new THREE.Vector4()]}, spotAt: {value: [new THREE.Vector4(), new THREE.Vector4()]},
+    noiseTex: {value: noiseMap()}, skyMap: {value: sky}, spots: {value: [new THREE.Vector4(), new THREE.Vector4()]}, spotAt: {value: [new THREE.Vector4(), new THREE.Vector4()]},
   };
   m.onBeforeCompile = s => {
     Object.assign(s.uniforms, u);
     s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vW;').replace('#include <begin_vertex>', '#include <begin_vertex>\nvW = (modelMatrix*vec4(position, 1.0)).xyz;');
     s.fragmentShader = s.fragmentShader.replace('#include <common>', `#include <common>
       varying vec3 vW;
-      uniform sampler2D dMap, nMap, rMap, skyMap, noiseTex; uniform float skyTurn; ${OCC_PARS}
+      uniform sampler2D dMap, nMap, rMap, skyMap, noiseTex; ${OCC_PARS}
       float fbm(vec2 p){ return texture2D(noiseTex, p/32.0).r; }
       float line(float x, float at, float half_){ float w = fwidth(x); return 1.0 - smoothstep(half_ - w, half_ + w, abs(x - at)); }
-      float gGround;`)
+      float gGround, gGrass;`)
     .replace('#include <map_fragment>', `
       vec2 g = vec2(vW.x, -vW.z);
       vec2 a = g/2.6, b = mat2(0.8, 0.6, -0.6, 0.8)*g/4.1 + 0.31;
@@ -48,7 +43,7 @@ export function makeGround(sky, turn, base){
       tar = 0.24*pow(tar/0.24, vec3(1.45));
       float patchy = fbm(g*0.07), lane = fract((g.x + 1.85)/3.7);
       float worn = exp(-pow((abs(lane - 0.5) - 0.24)*9.0, 2.0));
-      tar *= vec3(1.12, 1.02, 0.88)*(0.70 + 0.60*patchy)*(1.0 - 0.13*worn);
+      tar *= vec3(0.66, 0.70, 0.74)*(0.70 + 0.60*patchy)*(1.0 - 0.13*worn);
       float oil = exp(-pow((lane - 0.5)*7.0, 2.0))*smoothstep(0.35, 0.75, fbm(vec2(g.x*0.8, g.y*0.12)));
       tar *= 1.0 - 0.22*oil;
       float seam = max(line(mod(g.y, 18.0), 0.06, 0.018), line(mod(g.x + 1.85, 7.4), 0.0, 0.012));
@@ -58,11 +53,18 @@ export function makeGround(sky, turn, base){
       float dash = step(mod(g.y, 12.0), 3.0), wipe = smoothstep(0.30, 0.52, fbm(g*2.3))*0.75 + 0.25;
       float white = 0.0;
       for (int i = -4; i <= 4; i++) white = max(white, line(g.x, 1.85 + float(i)*3.7, 0.055)*(i == 2 ? 0.0 : dash));
+      ${LANES.map(([x, w]) => `white = max(white, line(abs(g.x - ${x.toFixed(1)}), ${w.toFixed(1)}, 0.06)*step(g.y, 52.0));`).join(' ')}
+      vec2 rim = vec2(${PAD[0].toFixed(1)}, ${PAD[1].toFixed(1)}) - abs(g - vec2(${PAD[2].toFixed(1)}, ${PAD[3].toFixed(1)})); float edge = min(rim.x, rim.y);
+      white = max(white, line(edge, 1.2, 0.09));
       float yellow = max(line(g.x, 9.10, 0.055), line(g.x, 9.40, 0.055));
       tar = mix(tar, vec3(0.80, 0.79, 0.76), white*wipe*0.9);
       tar = mix(tar, vec3(0.62, 0.40, 0.09), yellow*wipe*0.85);
-      diffuseColor.rgb = tar;`)
-    .replace('#include <roughnessmap_fragment>', `float roughnessFactor = clamp(0.62 + 0.38*mix(texture2D(rMap, a).g, texture2D(rMap, b).g, pick), 0.5, 1.0);`)
+      float blade = fbm(g*2.6), field = fbm(g*0.05 + 13.0);
+      vec3 grass = mix(vec3(0.060, 0.095, 0.022), vec3(0.150, 0.155, 0.050), smoothstep(0.3, 0.7, field)*0.7 + 0.35*(blade - 0.5))*(0.55 + 0.9*blade)*(0.75 + 0.5*fbm(g*7.0));
+      grass = mix(grass, vec3(0.17, 0.135, 0.085)*(0.7 + 0.6*blade), smoothstep(0.62, 0.74, fbm(g*0.23 + 40.0))*0.8);
+      gGrass = smoothstep(0.10, -0.10, edge + (blade - 0.5)*0.5);
+      diffuseColor.rgb = mix(tar, grass, gGrass);`)
+    .replace('#include <roughnessmap_fragment>', `float roughnessFactor = mix(clamp(0.62 + 0.38*mix(texture2D(rMap, a).g, texture2D(rMap, b).g, pick), 0.5, 1.0), 1.0, gGrass);`)
     .replace('#include <normal_fragment_maps>', `
       vec3 gn = mix(texture2D(nMap, a).xyz, texture2D(nMap, b).xyz, pick)*2.0 - 1.0;
       normal = normalize((viewMatrix*vec4(gn.x*0.9, gn.z, -gn.y*0.9, 0.0)).xyz);`)
@@ -70,14 +72,12 @@ export function makeGround(sky, turn, base){
 ${OCC('vW')}`)
     .replace('#include <opaque_fragment>', `
       vec3 ray = normalize(vW - cameraPosition);
-      float cs = cos(skyTurn), sn = sin(skyTurn);
-      vec3 rr = vec3(cs*ray.x - sn*ray.z, ray.y, sn*ray.x + cs*ray.z);
-      vec2 su = vec2(atan(rr.z, rr.x)*0.15915494 + 0.5, asin(clamp(rr.y, -1.0, 1.0))*0.31830989 + 0.5);
-      float far = smoothstep(45.0, 150.0, length(vW.xz - cameraPosition.xz));
+      vec2 su = vec2(atan(ray.z, ray.x)*0.15915494 + 0.5, asin(clamp(ray.y, -1.0, -0.001))*0.31830989 + 0.5);
+      float far = smoothstep(110.0, 420.0, length(vW.xz - cameraPosition.xz));
       outgoingLight = mix(outgoingLight, textureLod(skyMap, su, 0.0).rgb*4.0, far);
       #include <opaque_fragment>`);
   };
-  const mesh = new THREE.Mesh(new THREE.PlaneGeometry(900, 900).rotateX(-Math.PI/2), m);
+  const mesh = new THREE.Mesh(new THREE.PlaneGeometry(1600, 1600).rotateX(-Math.PI/2), m);
   mesh.receiveShadow = true; mesh.renderOrder = 0.5;
   return {mesh, u};
 }
@@ -93,6 +93,34 @@ export function boxGeo(w, h, d, tile){
     uv.setXY(i, (ax ? z : x)/tile, (ay ? z : y)/tile);
   }
   return g;
+}
+
+/// A ramp: its top from a grid of heights, walls down to the ground, warning stripes along the sides.
+export function rampMesh(s, concrete){
+  const [nx, ny] = s.grid, [w, l] = s.half, at = [], lane = [], uv = [], index = [], H = (i, j) => s.heights[j*(nx + 1) + i];
+  const put = (x, y, z, edge) => { at.push(x, z, -y); lane.push(edge, y); uv.push(x/3, y/3); return at.length/3 - 1; }, quad = (a, b, c, d) => index.push(a, b, c, a, c, d);
+  const X = i => w*(2*i/nx - 1), Y = j => l*(2*j/ny - 1), top = [];
+  for (let j = 0; j <= ny; j++) for (let i = 0; i <= nx; i++) top.push(put(X(i), Y(j), H(i, j), w - Math.abs(X(i))));
+  for (let j = 0; j < ny; j++) for (let i = 0; i < nx; i++){ const k = j*(nx + 1) + i, z = Math.max(H(i, j), H(i + 1, j), H(i, j + 1), H(i + 1, j + 1)); if (z > 0.004) quad(top[k], top[k + 1], top[k + nx + 2], top[k + nx + 1]); }
+  const wall = list => { let last = null; for (const [i, j] of list){ const hi = put(X(i), Y(j), H(i, j), 9), lo = put(X(i), Y(j), 0, 9); for (const k of [hi, lo]){ uv[k*2] = (X(i) + Y(j))/3; uv[k*2 + 1] = at[k*3 + 1]/3; } if (last) quad(last[1], lo, hi, last[0]); last = [hi, lo]; } };
+  const along = Array.from({length: ny + 1}, (_, j) => j), across = Array.from({length: nx + 1}, (_, i) => i);
+  wall(along.map(j => [nx, j])); wall(along.map(j => [0, j]).reverse()); wall(across.map(i => [i, 0])); wall(across.map(i => [i, ny]).reverse());
+  let g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(at, 3)); g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2)); g.setAttribute('lane', new THREE.Float32BufferAttribute(lane, 2)); g.setIndex(index); g.computeVertexNormals();
+  const m = concrete.clone(); m.onBeforeCompile = q => {
+    q.vertexShader = q.vertexShader.replace('#include <common>', '#include <common>\nattribute vec2 lane; varying vec2 vLane;').replace('#include <begin_vertex>', '#include <begin_vertex>\nvLane = lane;');
+    q.fragmentShader = q.fragmentShader.replace('#include <common>', '#include <common>\nvarying vec2 vLane;').replace('#include <map_fragment>', `#include <map_fragment>
+      { float w = fwidth(vLane.x), band = 1.0 - smoothstep(0.24 - w, 0.24 + w, vLane.x), t = (vLane.y + vLane.x)/0.8, k = fwidth(t); float on = smoothstep(0.5 - k, 0.5 + k, abs(fract(t)*2.0 - 1.0));
+        diffuseColor.rgb = mix(diffuseColor.rgb*vec3(0.62, 0.72, 0.86), mix(vec3(0.78), vec3(0.80, 0.17, 0.02), on)*(0.55 + 0.9*diffuseColor.g), band*0.92); }`);
+  };
+  m.customProgramCacheKey = () => 'ramp';
+  const mesh = new THREE.Mesh(g, m); mesh.position.set(s.at[0], 0, -s.at[1]); mesh.rotation.y = s.yaw; return mesh;
+}
+
+export function barrelMesh(kind){
+  const line = [[0, -0.44], [0.27, -0.44], [0.29, -0.43], [0.29, -0.17], [0.302, -0.155], [0.29, -0.14], [0.29, 0.14], [0.302, 0.155], [0.29, 0.17], [0.29, 0.43], [0.285, 0.44], [0.27, 0.44], [0.265, 0.415], [0, 0.415]];
+  const g = new THREE.LatheGeometry(line.map(([x, y]) => new THREE.Vector2(x, y)), 28), hue = [0xb3200e, 0x0d4a96, 0xd98a08][kind % 3], p = g.attributes.position, c = [], a = new THREE.Color(hue), b = new THREE.Color(0xc9c6bd);
+  for (let i = 0; i < p.count; i++) (Math.abs(p.getY(i)) < 0.145 ? b : a).toArray(c, i*3);
+  g.setAttribute('color', new THREE.Float32BufferAttribute(c, 3)); return new THREE.Mesh(g, new THREE.MeshStandardMaterial({vertexColors: true, roughness: 0.42, metalness: 0.15}));
 }
 
 export class Smoke {
@@ -150,10 +178,10 @@ export class Marks {
   add(i, at, strength){
     const a = this.prev[i]; if (!(strength > 0)){ this.prev[i] = null; return; }
     if (!a){ this.prev[i] = {p: at.clone(), s: 0}; return; }
-    const d = at.clone().sub(a.p); d.y = 0; const l = d.length(); if (l < 0.08) return;
+    const d = at.clone().sub(a.p), l = Math.hypot(d.x, d.z); if (l < 0.08) return;
     if (l > 4){ this.prev[i] = null; return; }
-    const s = a.side || new THREE.Vector3(d.z/l*0.1, 0, -d.x/l*0.1), t = new THREE.Vector3(d.z/l*0.1, 0, -d.x/l*0.1), k = (this.n % this.max)*4, y = 0.004;
-    [[a.p, s, -1, a.s], [a.p, s, 1, a.s], [at, t, 1, strength], [at, t, -1, strength]].forEach(([p, q, f, o], j) => { this.p.setXYZ(k + j, p.x + q.x*f, y, p.z + q.z*f); this.c.setY(k + j, o); });
+    const s = a.side || new THREE.Vector3(d.z/l*0.1, 0, -d.x/l*0.1), t = new THREE.Vector3(d.z/l*0.1, 0, -d.x/l*0.1), k = (this.n % this.max)*4;
+    [[a.p, s, -1, a.s], [a.p, s, 1, a.s], [at, t, 1, strength], [at, t, -1, strength]].forEach(([p, q, f, o], j) => { this.p.setXYZ(k + j, p.x + q.x*f, p.y + 0.004, p.z + q.z*f); this.c.setY(k + j, o); });
     this.prev[i] = {p: at.clone(), s: strength, side: t}; this.n++;
     this.p.needsUpdate = this.c.needsUpdate = true; this.g.setDrawRange(0, Math.min(this.n, this.max)*6);
   }

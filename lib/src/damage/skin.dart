@@ -281,7 +281,7 @@ class _Grid {
   }
 }
 
-/// Something hard near the car, in the frame of the car: a box, a round post or the ground.
+/// Something hard near the car, in the frame of the car: a box, a round post, the ground, or a [SkinShape].
 class SkinBlock {
   /// Rows of the turn into the block's own axes, its middle, and half its size. A post stands along its third axis and
   /// has its radius in the first size, a tyre is a short one; the ground has no size and pushes along its third axis.
@@ -342,6 +342,29 @@ class SkinBlock {
     x[i] += a * m[0] + b * m[3] + c * m[6];
     x[i + 1] += a * m[1] + b * m[4] + c * m[7];
     x[i + 2] += a * m[2] + b * m[5] + c * m[8];
+  }
+}
+
+/// Something hard of any shape. [face] gives the way out at a point and how far off the surface is, below 0 inside.
+class SkinShape extends SkinBlock {
+  static const _deepest = 0.5;
+  final (double, double, double, double) Function(double x, double y, double z) face;
+  const SkinShape(this.face) : super(const [], const [], const []);
+
+  @override
+  List<int> _near(Float64List x, Uint32List points, double margin) => [
+        for (final p in points)
+          if (face(x[p * 3], x[p * 3 + 1], x[p * 3 + 2]).$4 < margin) p
+      ];
+
+  @override
+  bool _press(Float64List x, int i) {
+    final (a, b, c, gap) = face(x[i], x[i + 1], x[i + 2]);
+    if (gap >= 0 || gap < -_deepest) return false;
+    x[i] -= gap * a;
+    x[i + 1] -= gap * b;
+    x[i + 2] -= gap * c;
+    return true;
   }
 }
 

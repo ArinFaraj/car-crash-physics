@@ -9,7 +9,7 @@ const V = THREE.Vector3;
 
 /// The simulation has y ahead and z up, the picture has y up and -z ahead.
 export const toView = (x, y, z) => [x, z, -y];
-const turnOf = q => new THREE.Quaternion(q[1], q[3], -q[2], q[0]);
+export const turnOf = q => new THREE.Quaternion(q[1], q[3], -q[2], q[0]);
 
 const PARTS = ['body', 'door_dside_f', 'door_pside_f', 'door_dside_r', 'door_pside_r', 'bonnet', 'boot', 'bumper_f', 'bumper_r', 'wing_lf', 'wing_rf', 'mirror_l', 'mirror_r', 'headlightcase_lf', 'headlightcase_rf', 'engine'];
 const NODES = {door_L: 'door_dside_f', door_R: 'door_pside_f', door_BL: 'door_dside_r', door_BR: 'door_pside_r', lamp_l: 'headlightcase_lf', lamp_r: 'headlightcase_rf',
@@ -483,8 +483,8 @@ export class CarView {
     return o.divideScalar(sum);
   }
   update(pose, dt){
-    this.pose = pose; const w = pose.wreck, q = turnOf(pose.rot), com = new V(...toView(...this.cage.com)).applyQuaternion(q);
-    this.root.matrix.compose(new V(...toView(pose.x, pose.y, pose.z)).sub(com), q, new V(1, 1, 1)); this.root.updateMatrixWorld(true);
+    this.pose = pose; const w = pose.wreck, q = turnOf(pose.rot);
+    this.root.matrix.compose(new V(...toView(pose.x, pose.y, pose.z)), q, new V(1, 1, 1)); this.root.updateMatrixWorld(true);
     const moved = this.revision !== w.revision; if (moved){ this.revision = w.revision; this.refresh(); }
     if (this.bent !== w.metal){ this.bent = w.metal; this.metal.set(simSkin(this.which)); this.metalTex.needsUpdate = true; }
     const inv = this.root.matrix.clone().invert();
@@ -505,7 +505,7 @@ export class CarView {
     });
     for (const l of pose.loose){
       const W = this.wheels[l.index]; W.group.visible = true;
-      W.group.matrix.makeTranslation(...toView(...l.at)).multiply(new THREE.Matrix4().makeRotationY(-l.heading)).multiply(new THREE.Matrix4().makeRotationZ(-l.lean)).premultiply(inv); W.spin.matrix.makeRotationX(-l.turned); W.group.matrixWorldNeedsUpdate = true;
+      W.group.matrix.compose(new V(...toView(...l.at)), turnOf(l.turn), new V(1, 1, 1)).premultiply(inv); W.group.matrixWorldNeedsUpdate = true;
     }
     this.breaks(w, moved); this.inflate(w, dt); this.fresh = false;
   }

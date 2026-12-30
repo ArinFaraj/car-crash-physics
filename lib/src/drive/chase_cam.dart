@@ -7,12 +7,12 @@ class ChaseCamSpec {
   final double fovDeg;
   final double framingA;
   final double framingHalfAngle;
-  final List<double> viewZoom;
-  final double viewBlend;
+  final double zoomIn, zoomOut, zoomRate;
   final double pivotFrac;
   final double orbitPitch;
   final double tilt;
-  final double lookRate;
+  final double lowest, steepest;
+  final double heave;
   final double shakeLo, shakeHi, shakeScaleLo, shakeScaleHi, shakeFade;
   final double vignetteLoMph, vignetteHiMph, vignetteAttack, vignetteRelease;
   final double extraFovDeg, extraFovLo, extraFovHi;
@@ -21,12 +21,15 @@ class ChaseCamSpec {
     this.fovDeg = 50,
     this.framingA = 0.11,
     this.framingHalfAngle = 0.4475,
-    this.viewZoom = const [0.8, 1.0, 1.25],
-    this.viewBlend = 0.65,
+    this.zoomIn = 0.3,
+    this.zoomOut = 9,
+    this.zoomRate = 14,
     this.pivotFrac = 0.78,
-    this.orbitPitch = 0.12,
+    this.orbitPitch = 0.16,
     this.tilt = 0.04,
-    this.lookRate = 170 * math.pi / 180,
+    this.lowest = -0.08,
+    this.steepest = 1.5,
+    this.heave = 9,
     this.shakeLo = 5,
     this.shakeHi = 70,
     this.shakeScaleLo = 0.2,
@@ -184,6 +187,8 @@ class Oscillator {
   double at(double t) => offset + amplitude * math.sin(2 * math.pi * frequency * t + phase);
 }
 
+/// Follows the car from behind. [turn] and [zoomBy] move it, and it swings back behind the car once that is over and
+/// the car drives.
 class ChaseCamera {
   final ChaseCamSpec spec;
   final math.Random _rnd = math.Random(7);
@@ -194,15 +199,22 @@ class ChaseCamera {
   final PullAround pull = PullAround();
 
   double yaw = 0;
+  late double pitch = spec.orbitPitch;
   bool _init = false;
-  int view = 1;
-  double zoom = 1;
+  double zoom = 1, _wanted = 1;
+  double _turned = 0;
+
+  /// A finger or a mouse button is down, so the camera stays where it is put.
+  bool held = false;
+
+  /// Keeps its direction whatever the car does, to look at a crash from the side.
+  bool watching = false;
   double shakeEnv = 0;
   double vignette = 0;
   double time = 0;
-  bool extras = false;
 
   V3 eye = V3.zero;
+  V3 pivot = V3.zero;
   V3 target = V3.zero;
   double fov = 50;
   double roll = 0;
@@ -213,8 +225,29 @@ class ChaseCamera {
 
   void reset() {
     _init = false;
+    watching = false;
     source.reset();
     pull.reset();
+  }
+
+  void turn(double yaw, double pitch) {
+    _turned += yaw;
+    this.pitch = clamp(this.pitch + pitch, spec.lowest, spec.steepest);
+  }
+
+  void zoomBy(double factor) => _wanted = clamp(_wanted * factor, spec.zoomIn, spec.zoomOut);
+
+  /// Looks at the car along [yaw] until the car is driven again.
+  void watch(double yaw) {
+    this.yaw = _wrap(yaw);
+    watching = _init = true;
+  }
+
+  /// Puts the camera at once where it would be in the end.
+  void put({double? yaw, double? pitch, double? zoom}) {
+    if (yaw != null) watch(yaw);
+    this.pitch = pitch ?? this.pitch;
+    this.zoom = _wanted = zoom ?? _wanted;
   }
 
   void update({
@@ -226,21 +259,22 @@ class ChaseCamera {
     required double halfLength,
     required double height,
     required double groundZ,
-    double look = 0,
   }) {
     time += dt;
     final planar = math.sqrt(vel.x * vel.x + vel.y * vel.y);
     final heading = source.update(dt, vel, carYaw, forwardSpeed);
-    if (!_init) {
-      yaw = heading;
-      zoom = spec.viewZoom[view];
-      _init = true;
-    }
-    final current = _wrap(yaw + look * spec.lookRate * dt);
-    yaw = pull.update(dt, current, heading, planar, look.abs() > 1e-3);
+    final low = groundZ + spec.pivotFrac * height;
+    if (!_init) yaw = heading;
+    final jumped = V3(pos.x - pivot.x, pos.y - pivot.y, 0).len > 5;
+    pivot = V3(pos.x, pos.y, jumped ? low : pivot.z + (low - pivot.z) * (1 - math.exp(-spec.heave * dt)));
+    _init = true;
+    final moved = held || _turned != 0;
+    yaw = _wrap(yaw + _turned);
+    _turned = 0;
+    final pulled = pull.update(dt, yaw, heading, planar, moved);
+    if (!watching && !held) yaw = pulled;
 
-    final zTarget = spec.viewZoom[view];
-    zoom += (zTarget - zoom) * math.min(1, dt / (spec.viewBlend / 3));
+    zoom *= math.pow(_wanted / zoom, 1 - math.exp(-spec.zoomRate * dt));
 
     final speedT = clamp((forwardSpeed - spec.shakeLo) / (spec.shakeHi - spec.shakeLo), 0, 1);
     final eased = 0.5 - 0.5 * math.cos(math.pi * speedT);
@@ -258,20 +292,13 @@ class ChaseCamera {
     final tau = vt > vignette ? spec.vignetteAttack : spec.vignetteRelease;
     vignette += (vt - vignette) * (1 - math.exp(-dt / tau));
 
-    fov = spec.fovDeg;
-    if (extras) {
-      fov += spec.extraFovDeg * clamp((planar - spec.extraFovLo) / (spec.extraFovHi - spec.extraFovLo), 0, 1);
-    }
+    fov =
+        spec.fovDeg + spec.extraFovDeg * clamp((planar - spec.extraFovLo) / (spec.extraFovHi - spec.extraFovLo), 0, 1);
 
     boomLength = spec.boom(halfLength, height) * zoom;
-    final camYaw = yaw;
-    final dir = V3(math.sin(camYaw), math.cos(camYaw), 0);
-    final pivot = V3(pos.x, pos.y, groundZ + spec.pivotFrac * height);
-    final up = boomLength * math.sin(spec.orbitPitch);
-    final back = boomLength * math.cos(spec.orbitPitch);
-    eye = pivot - dir * back + V3(0, 0, up);
-    final lookPitch = -(spec.orbitPitch + spec.tilt) + shakePitch;
-    final lookYaw = camYaw + shakeYaw;
+    final back = V3(math.sin(yaw) * math.cos(pitch), math.cos(yaw) * math.cos(pitch), -math.sin(pitch));
+    eye = pivot - back * boomLength;
+    final lookPitch = -(pitch + spec.tilt) + shakePitch, lookYaw = yaw + shakeYaw;
     final fwd =
         V3(math.sin(lookYaw) * math.cos(lookPitch), math.cos(lookYaw) * math.cos(lookPitch), math.sin(lookPitch));
     target = eye + fwd * 10;

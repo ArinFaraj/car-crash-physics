@@ -2,39 +2,15 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=overlays-content">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="theme-color" content="#101113">
+<link rel="manifest" href="manifest.webmanifest">
 <title>Car crash physics</title>
 <meta name="description" content="Drive a car into a wall in the browser. The body bends, glass breaks and parts come off.">
-<style>
-:root { --ink: #f3efe8; --soft: rgba(243,239,232,.66); --line: rgba(243,239,232,.18); --back: rgba(18,18,20,.62); --hot: #f08a4b; }
-* { box-sizing: border-box; }
-html, body { margin: 0; height: 100%; background: #101113; color: var(--ink); font: 13px/1.4 system-ui, sans-serif; overflow: hidden; }
-canvas { position: fixed; inset: 0; width: 100vw; height: 100vh; display: block; touch-action: none; }
-#ui { position: fixed; left: 16px; top: 16px; width: 244px; padding: 12px; background: var(--back); backdrop-filter: blur(10px); border: 1px solid var(--line); border-radius: 10px; }
-h2 { font-size: 12px; font-weight: 600; margin: 12px 0 6px; color: var(--soft); }
-h2:first-child { margin-top: 0; }
-.three { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 6px; }
-button { font: inherit; color: inherit; background: rgba(255,255,255,.07); border: 1px solid var(--line); border-radius: 7px; padding: 6px 4px; cursor: pointer; }
-button:hover { background: rgba(255,255,255,.15); }
-button:focus-visible, input:focus-visible { outline: 2px solid var(--hot); outline-offset: 1px; }
-button.on { border-color: var(--hot); background: rgba(240,138,75,.18); }
-.row { display: flex; align-items: center; justify-content: space-between; gap: 6px; margin-top: 10px; }
-.row button { flex: 1; }
-.row input[type=range] { flex: 1; min-width: 0; accent-color: var(--hot); }
-.num { font-variant-numeric: tabular-nums; color: var(--soft); min-width: 58px; text-align: right; }
-.paint { display: flex; gap: 5px; }
-.paint button { flex: none; width: 22px; height: 22px; padding: 0; border-radius: 50%; }
-dl { display: grid; grid-template-columns: 1fr auto; gap: 2px 8px; margin: 0; font-variant-numeric: tabular-nums; }
-dt { color: var(--soft); }
-dd { margin: 0; text-align: right; }
-#speed { position: fixed; right: 28px; bottom: 20px; text-align: right; font-variant-numeric: tabular-nums; text-shadow: 0 1px 6px rgba(0,0,0,.6); }
-#speed b { font-size: 44px; font-weight: 650; line-height: 1; }
-#keys { position: fixed; left: 16px; bottom: 14px; right: 180px; text-shadow: 0 1px 4px #000; font-size: 12px; }
-#keys a { color: inherit; }
-#note { position: fixed; inset: 0; display: grid; place-items: center; background: #101113; color: var(--soft); white-space: pre-wrap; padding: 30px; }
-.bare #ui, .bare #speed, .bare #keys { display: none; }
-@media (max-width: 700px), (max-height: 560px) { #ui { left: 8px; top: 8px; width: 210px; padding: 8px; } #damage, #keys { display: none; } }
-</style>
+<link rel="stylesheet" href="page.css">
 <script type="importmap">{"imports": {
   "three": "https://cdn.jsdelivr.net/npm/three@0.188.0/build/three.module.min.js",
   "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.188.0/examples/jsm/"
@@ -42,18 +18,62 @@ dd { margin: 0; text-align: right; }
 </head>
 <body>
 <canvas id="c"></canvas>
-<div id="ui">
+
+<svg width="0" height="0" aria-hidden="true"><defs>
+  <symbol id="i-menu" viewBox="0 0 24 24"><path d="M4 7h16M4 12h16M4 17h16"/></symbol>
+  <symbol id="i-close" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></symbol>
+  <symbol id="i-again" viewBox="0 0 24 24"><path d="M19 12a7 7 0 1 1-2.2-5.1M19 4v4.5h-4.5"/></symbol>
+  <symbol id="i-pause" viewBox="0 0 24 24"><path d="M9 6v12M15 6v12"/></symbol>
+  <symbol id="i-play" viewBox="0 0 24 24"><path d="M8 5.5v13l10-6.5z"/></symbol>
+  <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 6v12M6 12h12"/></symbol>
+  <symbol id="i-minus" viewBox="0 0 24 24"><path d="M6 12h12"/></symbol>
+  <symbol id="i-full" viewBox="0 0 24 24"><path d="M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5"/></symbol>
+  <symbol id="i-small" viewBox="0 0 24 24"><path d="M9 4v5H4M20 9h-5V4M15 20v-5h5M4 15h5v5"/></symbol>
+  <symbol id="i-save" viewBox="0 0 24 24"><path d="M10 14a4 4 0 0 0 5.7 0l3-3A4 4 0 0 0 13 5.3l-1 1M14 10a4 4 0 0 0-5.7 0l-3 3A4 4 0 0 0 11 18.7l1-1"/></symbol>
+</defs></svg>
+
+<nav id="bar">
+  <button id="open" class="round" aria-label="Menu" aria-expanded="false" aria-controls="menu"><svg><use href="#i-menu"/></svg></button>
+  <button id="again" class="round wide" aria-label="Do it again"><svg><use href="#i-again"/></svg><span id="last">Reset</span></button>
+  <button id="pause" class="round" aria-label="Pause"><svg><use href="#i-pause"/></svg></button>
+  <span class="gap"></span>
+  <button id="save" class="round" aria-label="Copy a link to what just happened"><svg><use href="#i-save"/></svg></button>
+  <button id="out" class="round" aria-label="Zoom out"><svg><use href="#i-minus"/></svg></button>
+  <button id="in" class="round" aria-label="Zoom in"><svg><use href="#i-plus"/></svg></button>
+  <button id="full" class="round" aria-label="Full screen"><svg><use href="#i-full"/></svg></button>
+</nav>
+
+<aside id="menu" aria-label="Menu">
+  <header><b>Menu</b><button id="shut" class="round" aria-label="Close the menu"><svg><use href="#i-close"/></svg></button></header>
   <h2>Car</h2>
-  <div class="three" id="cars"></div>
+  <div class="grid" id="cars"></div>
   <div class="row"><span>Paint</span><span class="paint" id="paint"></span></div>
-  <h2>Crash tests</h2>
-  <div class="three" id="tests"></div>
-  <div class="row"><input type="range" id="kmh" min="10" max="200" value="70" aria-label="Test speed"><span class="num" id="kmhv"></span></div>
-  <div class="row"><button id="repair">Repair</button><button id="reset">Reset</button><button id="slow">Slow</button><button id="lattice">Lattice</button></div>
-  <div id="damage"><h2>Damage</h2><dl id="told"></dl></div>
+  <div class="row speed"><label for="kmh">Speed</label><input type="range" id="kmh" min="10" max="200" value="70"><span class="num" id="kmhv"></span></div>
+  <h2>Crashes</h2>
+  <div class="grid" id="tests"></div>
+  <h2>Stunts</h2>
+  <div class="grid" id="stunts"></div>
+  <h2>Car and time</h2>
+  <div class="grid"><button id="repair">Repair</button><button id="reset">Reset</button><button id="slow">Slow</button><button id="lattice">Lattice</button></div>
+  <h2>Damage</h2>
+  <dl id="told"></dl>
+  <p id="keys">W A S D or a gamepad drives, Space is the handbrake. Drag to look around, wheel to zoom, C puts the camera back. 1 to 9 crash, Enter again, P pause, F repair, R reset, T slow, L lattice, H hides everything.</p>
+  <p><a href="https://github.com/ArinFaraj/car-crash-physics">Source</a></p>
+</aside>
+
+<div id="speed"><b id="spd">0</b><span id="gear"></span></div>
+
+<div id="touch">
+  <div id="steer" aria-hidden="true"><i></i></div>
+  <div id="pedals">
+    <button id="hand" aria-label="Handbrake">Hand</button>
+    <button id="brake" aria-label="Brake and reverse">Brake</button>
+    <button id="gas" aria-label="Gas">Gas</button>
+  </div>
 </div>
-<div id="speed"><b id="spd">0</b><br><span id="gear"></span></div>
-<div id="keys">WASD or gamepad to drive, Space handbrake, drag to look around, V chase camera, 1 to 9 crash tests, F repair, R reset, T slow motion, L lattice, H hide this. <a href="https://github.com/ArinFaraj/car-crash-physics">Source</a></div>
+
+<div id="replay" hidden><span id="what"></span><button id="rerun">Play again</button><button id="reslow">Slow</button><button id="leave">Drive</button></div>
+<div id="toast" role="status"></div>
 <div id="note">Loading...</div>
 <script src="data.js"></script>
 <script src="damage_data.js"></script>
