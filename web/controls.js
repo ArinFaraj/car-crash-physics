@@ -3,7 +3,7 @@ const el = id => document.getElementById(id);
 /// Everything that drives the car or turns the camera: keys, gamepad, mouse and fingers.
 export class Controls {
   constructor(canvas, onKey, onFinger){
-    this.keys = {}; this.stick = 0; this.pressed = {}; this.wheel = null; this.fingers = new Map(); this.yaw = this.pitch = 0; this.zoom = 1; this.spin = [0, 0];
+    this.keys = {}; this.held = []; this.stick = 0; this.pressed = {}; this.wheel = null; this.fingers = new Map(); this.yaw = this.pitch = 0; this.zoom = 1; this.spin = [0, 0];
     addEventListener('keydown', e => { if (e.ctrlKey || e.metaKey || e.altKey || /^(Enter|Space)$/.test(e.code) && e.target.closest?.('button, a')) return; this.keys[e.code] = true; if (!e.repeat) onKey(e.code); if (/^(Space|Arrow|Enter)/.test(e.code) && e.target.type !== 'range') e.preventDefault(); });
     addEventListener('keyup', e => { this.keys[e.code] = false; });
     addEventListener('blur', () => { this.keys = {}; this.pressed = {}; this.turnWheel(null); for (const b of document.querySelectorAll('#pedals button')) b.classList.remove('on'); });
@@ -37,10 +37,25 @@ export class Controls {
   }
   pad(){ for (const p of navigator.getGamepads ? navigator.getGamepads() : []) if (p?.connected && p.buttons.length > 7) return p; }
 
+  /// Gamepad buttons that went down since the last call, by their number in the standard layout.
+  /// The d-pad repeats while it is held.
+  presses(dt){
+    const p = this.pad(), out = [];
+    for (let n = 0; n < 16; n++){
+      const down = !!p?.buttons[n]?.pressed, was = this.held[n];
+      if (!down){ this.held[n] = undefined; continue; }
+      if (was === undefined){ out.push(n); this.held[n] = 0.4; }
+      else if (n >= 12 && (this.held[n] = was - dt) <= 0){ out.push(n); this.held[n] = 0.12; }
+    }
+    return out;
+  }
+
   /// What the driver wants, stick and pedals from -1 or 0 to 1.
   drive(dt){
-    const k = this.keys, t = this.pressed, gas = k.KeyW || k.ArrowUp || t.gas ? 1 : 0, brk = k.KeyS || k.ArrowDown || t.brake ? 1 : 0, hb = !!(k.Space || t.hand), p = this.pad();
-    if (p){ const q = JSON.parse(simPad(p.axes[0] || 0, -(p.axes[1] || 0), p.buttons[6].value, p.buttons[7].value)); if (q.stick || q.gas || q.brake) return {stick: q.stick, y: q.stickY, gas: q.gas, brk: q.brake, hb: hb || p.buttons[5].value > 0.5}; }
+    const k = this.keys, t = this.pressed, gas = k.KeyW || k.ArrowUp || t.gas ? 1 : 0, brk = k.KeyS || k.ArrowDown || t.brake ? 1 : 0, p = this.pad(), menu = document.body.classList.contains('menu');
+    // A selects in the menu, so it is the handbrake only while the menu is closed.
+    const hb = !!(k.Space || t.hand || p?.buttons[5].pressed || !menu && p?.buttons[0].pressed);
+    if (p){ const q = JSON.parse(simPad(p.axes[0] || 0, -(p.axes[1] || 0), p.buttons[6].value, p.buttons[7].value)); if (q.stick || q.gas || q.brake) return {stick: q.stick, y: q.stickY, gas: q.gas, brk: q.brake, hb}; }
     if (this.wheel !== null){ this.stick = Math.sign(this.wheel)*Math.abs(this.wheel)**1.4; return {stick: this.stick, y: 0, gas, brk, hb}; }
     const to = (k.KeyD || k.ArrowRight ? 1 : 0) - (k.KeyA || k.ArrowLeft ? 1 : 0); this.stick += (to - this.stick)*Math.min(1, dt*12); if (!to && Math.abs(this.stick) < 0.004) this.stick = 0;
     return {stick: this.stick, y: 0, gas, brk, hb};

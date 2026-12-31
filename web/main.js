@@ -236,6 +236,7 @@ function frame(now){
   requestAnimationFrame(frame); if (busy) return;
   if (last) keepPace(now - last);
   const real = last ? Math.min(0.1, (now - last)/1000) : 1/60; last = now;
+  for (const n of controls.presses(real)) padButton(n); if (busy) return;
   const c = controls.camera(real); simCam(c.yaw, c.pitch, c.zoom, c.held);
   let ms = 0, i = IDLE; const wants = controls.drive(real);
   if (paused && !replay && (wants.gas || wants.brk)) hold(false);
@@ -290,6 +291,28 @@ function fullScreen(){
 }
 function menu(on){ document.body.classList.toggle('menu', on); $('open').setAttribute('aria-expanded', on); }
 
+/// The key each gamepad button stands for: X again, Y repair, LB slow, Back reset, Start menu,
+/// right stick camera back, d-pad up pause and down lattice.
+const PAD_KEYS = {2: 'Enter', 3: 'KeyF', 4: 'KeyT', 8: 'KeyR', 9: 'KeyM', 11: 'KeyC', 12: 'KeyP', 13: 'KeyL'};
+let act = {}, chosen = 0;
+const choices = () => [...$('menu').querySelectorAll('button, input')].filter(e => e.offsetParent);
+function choose(to){
+  const all = choices(); chosen = (to + all.length) % all.length; all[chosen].focus(); all[chosen].scrollIntoView({block: 'nearest'});
+}
+function speed(by){ $('kmh').value = +$('kmh').value + by; showSpeed(); }
+function padButton(n){
+  document.body.classList.add('padded');
+  if (document.body.classList.contains('menu')){
+    const e = choices()[chosen], on = document.activeElement === e, side = n === 14 ? -1 : n === 15 ? 1 : 0;
+    if (n === 1) return menu(false);
+    if (side && on && e.type === 'range') return speed(10*side);
+    if (n >= 12) return choose(on ? chosen + (n === 12 || n === 14 ? -1 : 1) : chosen);
+    if (n === 0){ if (!on) return choose(chosen); e.click(); if (!busy && document.body.classList.contains('menu')) choose(chosen); return; }
+  }
+  if (n === 14 || n === 15){ speed(n === 14 ? -10 : 10); return toast($('kmhv').textContent); }
+  act[PAD_KEYS[n]]?.();
+}
+
 async function boot(){
   if (!window.simIsReady) await new Promise(done => { window.simReady = done; });
   const sky = makeSky(renderer, scene, lite ? 2048 : 4096); scene.environmentIntensity = SKY*SKY_SCALE;
@@ -343,7 +366,7 @@ function ui(names){
   const dabs = Object.entries(PAINTS).map(([k, c]) => { const b = button('paint', '', () => { paint = k; mine.setPaint(c); mark(); }); b.style.background = '#' + new THREE.Color(c[0], c[1], c[2]).getHexString(); b.title = b.ariaLabel = k; b.dataset.paint = k; return b; }), mark = () => dabs.forEach(b => b.classList.toggle('on', b.dataset.paint === paint)); mark();
   const repeat = () => { if (replay) return play().then(() => hold(false)); if (again) begin(again.name, +$('kmh').value); else begin(null, 0); };
   const slower = () => { slow = !slow; for (const id of ['slow', 'reslow']) $(id).classList.toggle('on', slow); };
-  const act = {KeyF: () => { if (replay) return; mend(); tape.repaired(); }, KeyR: () => { if (replay) leave(); begin(null, 0); }, KeyT: slower, KeyC: () => simBehind(), KeyH: () => document.body.classList.toggle('bare'), KeyP: () => hold(!paused), KeyM: () => menu(!document.body.classList.contains('menu')), Enter: repeat, Escape: () => menu(false),
+  act = {KeyF: () => { if (replay) return; mend(); tape.repaired(); }, KeyR: () => { if (replay) leave(); begin(null, 0); }, KeyT: slower, KeyC: () => simBehind(), KeyH: () => document.body.classList.toggle('bare'), KeyP: () => hold(!paused), KeyM: () => menu(!document.body.classList.contains('menu')), Enter: repeat, Escape: () => menu(false),
     KeyL: () => { lattice = !lattice; $('lattice').classList.toggle('on', lattice); mine.showLattice(lattice); other.showLattice(lattice); step(0); }};
   $('lattice').classList.toggle('on', lattice);
   for (const [id, k] of [['repair', 'KeyF'], ['reset', 'KeyR'], ['slow', 'KeyT'], ['lattice', 'KeyL'], ['pause', 'KeyP'], ['open', 'KeyM'], ['shut', 'Escape'], ['again', 'Enter'], ['rerun', 'Enter'], ['reslow', 'KeyT']]) $(id).onclick = () => { if (!busy) act[k](); $(id).blur(); };
@@ -353,8 +376,9 @@ function ui(names){
   if (matchMedia('(display-mode: fullscreen), (display-mode: standalone)').matches && !whole()) $('full').hidden = true;
   controls = new Controls($('c'), code => {
     if (busy) return; act[code]?.(); const n = /^Digit([1-9])$/.exec(code); if (n && !replay) run(lot.tests[n[1] - 1]);
-  }, () => { if (!document.body.classList.contains('fingers')){ document.body.classList.add('fingers'); } });
+  }, () => { document.body.classList.remove('padded'); if (!document.body.classList.contains('fingers')){ document.body.classList.add('fingers'); } });
   $('c').addEventListener('pointerdown', () => { if (document.body.classList.contains('fingers')) menu(false); });
+  addEventListener('pointerdown', () => document.body.classList.remove('padded'));
   document.body.classList.toggle('fingers', fingers); menu(!fingers && innerWidth > 760);
 }
 window.demo = {get mine(){ return mine; }, get other(){ return other; }, get state(){ return state; }, get tape(){ return tape; }, get replay(){ return replay; }, scene, renderer, camera, run, begin, save, menu};

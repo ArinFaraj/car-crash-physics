@@ -25,7 +25,7 @@ dart run tool/build_web.dart
 Then serve the folder `web` with any static file server, for example `npx serve web`. A page opened straight from the disk
 may not load its models.
 
-- **Computer**: W A S D or a gamepad drives, the mouse turns the camera and the wheel zooms. The menu lists all keys.
+- **Computer**: W A S D or a gamepad drives, the mouse turns the camera and the wheel zooms. The menu lists all keys and gamepad buttons, and the whole demo can be run from a gamepad.
 - **Phone or tablet**: steering pad and pedals on the screen, one finger turns the camera, two fingers zoom.
 - **Crashes and stunts** in the menu run at the speed on the slider: walls, posts, other cars, a jump over a parked car, a
   corkscrew that turns the car over once, bumps, barrels and a half pipe.

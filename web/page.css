@@ -14,6 +14,7 @@ a { color: inherit; }
 button { font: inherit; color: inherit; background: rgba(255,255,255,.08); border: 1px solid var(--line); border-radius: 8px; min-height: 30px; padding: 4px; cursor: pointer; touch-action: manipulation; }
 button:active { background: rgba(255,255,255,.24); }
 button:focus-visible, input:focus-visible { outline: 2px solid var(--hot); outline-offset: 1px; }
+.padded #menu :focus { outline: 2px solid var(--hot); outline-offset: 1px; }
 button.on { border-color: var(--hot); background: rgba(240,138,75,.24); }
 svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
 
