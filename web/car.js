@@ -293,6 +293,7 @@ export async function loadCar(url, cage, spec){
   clad(spec.model, pieces);
   for (const q of skin){ const {piece: p, vertex: v} = q; q.metal = [...p.metalAt.subarray(v*4, v*4 + 4)].map((at, k) => [at*16, p.metalW[v*4 + k]]).filter(m => m[1] > 0); delete q.piece; }
   const parts = [...groups].map(([material, list]) => ({material, geometry: join(list)}));
+  for (const list of Object.values(wheels)) for (const [g] of list) g.computeBoundingSphere();
   const lenses = {}; for (const {material, geometry} of parts) if (/^glass_(head|tail)light/.test(material.name)) for (let l = 1; l < LAMPS; l++) (lenses[l] ||= []).push(...sampleWhere(geometry, l));
   return {parts, wheels, pivots, skin, tailgate, wheelAt: boxes.steering_wheel?.getCenter(new V()).applyMatrix4(seat), lenses, middle};
 }
@@ -400,6 +401,9 @@ function sampleWhere(g, lamp){
   return all.filter((_, i) => i % Math.max(1, Math.floor(all.length/7)) === 0).map(i => Array.from(bind.array.slice(i*4, i*4 + 4)));
 }
 
+// Metres from the middle of a car that hold all of it, doors open.
+const REACH = 5;
+
 export class CarView {
   constructor(which, model, cage, folds, paint, scene){
     this.which = which; this.model = model; this.cage = cage;
@@ -407,6 +411,8 @@ export class CarView {
     this.tex = new THREE.DataTexture(this.table, 16, cage.cells.length, THREE.RGBAFormat, THREE.FloatType);
     this.metal = new Float32Array(Math.ceil(simSkin(which).length/16/ROW)*ROW*16); this.metalTex = new THREE.DataTexture(this.metal, ROW*4, this.metal.length/ROW/16, THREE.RGBAFormat, THREE.FloatType);
     this.partM = PARTS.map(() => new THREE.Matrix4());
+    // What the camera and the sun need to know to skip a car they cannot see. It grows to hold parts that came off.
+    this.reach = new THREE.Sphere(new V(), REACH);
     this.u = {cageTex: {value: this.tex}, metalTex: {value: this.metalTex}, partM: {value: this.partM}, foldTex: {value: folds}, scarTex: {value: null}, paneState: {value: new Float32Array(WINDOWS.length + 1)}, lampLight: {value: new Float32Array(LAMPS)}};
     this.root = new THREE.Group(); this.root.matrixAutoUpdate = false;
     this.materials = []; const shadow = shadowOf(this.u), glasses = [];
@@ -417,7 +423,7 @@ export class CarView {
         material.userData.pane = glasses[0];
       }
       const m = bent(material.userData.pane || material, this.u, kind); if (kind === 'paint') this.coat = m; this.materials.push(m);
-      const mesh = new THREE.Mesh(geometry, m); mesh.frustumCulled = false; mesh.castShadow = kind !== 'glass'; mesh.receiveShadow = true; mesh.customDepthMaterial = shadow; mesh.renderOrder = kind === 'glass' ? 5 : 0; this.root.add(mesh);
+      const mesh = new THREE.Mesh(geometry, m); mesh.boundingSphere = this.reach; mesh.castShadow = kind !== 'glass'; mesh.receiveShadow = true; mesh.customDepthMaterial = shadow; mesh.renderOrder = kind === 'glass' ? 5 : 0; this.root.add(mesh);
     }
     this.setPaint(paint); this.hangBags(); this.panes = simPanes(which); this.glass = new BrokenGlass(scene, which, this.panes, this.root.matrix, name => this.partM[PARTS.indexOf(NODES[name] || (name === 'windscreen_r' && model.tailgate ? 'boot' : 'body'))]);
     this.wheels = [0, 1, 2, 3].map(() => { const w = {group: new THREE.Group(), spin: new THREE.Group(), still: new THREE.Group(), turned: 0}; w.group.matrixAutoUpdate = w.spin.matrixAutoUpdate = false; w.group.add(w.spin, w.still); this.root.add(w.group); return w; });
@@ -488,6 +494,8 @@ export class CarView {
     const moved = this.revision !== w.revision; if (moved){ this.revision = w.revision; this.refresh(); }
     if (this.bent !== w.metal){ this.bent = w.metal; this.metal.set(simSkin(this.which)); this.metalTex.needsUpdate = true; }
     const inv = this.root.matrix.clone().invert();
+    const off = [...pose.panels.filter(p => p.fallen).map(p => p.to), ...pose.loose.map(l => l.at)];
+    this.reach.radius = REACH + Math.max(0, ...off.map(at => Math.hypot(at[0] - pose.x, at[1] - pose.y, at[2] - pose.z)));
     PARTS.forEach((name, i) => {
       const M = this.partM[i].identity(), loose = pose.panels.find(p => p.name === name);
       if (loose){
@@ -511,7 +519,7 @@ export class CarView {
   }
   fit(W, left){
     if (W.spin.children.length) return; const end = left ? 'L' : 'R';
-    for (const [name, to] of [['wheel_F' + end, W.spin], ['caliper_F' + end, W.still]]) for (const [g, m] of this.model.wheels[name] || []){ const mesh = new THREE.Mesh(g, m); mesh.castShadow = mesh.receiveShadow = true; mesh.frustumCulled = false; to.add(mesh); }
+    for (const [name, to] of [['wheel_F' + end, W.spin], ['caliper_F' + end, W.still]]) for (const [g, m] of this.model.wheels[name] || []){ const mesh = new THREE.Mesh(g, m); mesh.castShadow = mesh.receiveShadow = true; to.add(mesh); }
   }
   breaks(w, moved){
     this.panes.forEach((name, i) => { this.u.paneState.value[WINDOWS.indexOf(name) + 1] = w.panes[i][0] ? 1 : 0; }); this.glass.update(w.panes); if (w.falls.length) this.onFall?.(w.falls);
