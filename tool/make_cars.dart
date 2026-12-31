@@ -545,11 +545,14 @@ class _Body {
   }
 
   // The nose and the tail give way, the cabin holds. The engine sits low in the middle of the second cell behind the nose.
+  // The front is matched to full width barrier tests of real cars, which stay about (km/h - 8) / 107 metres shorter:
+  // 0.2 m from 30 km/h, 0.45 m from 56. Its top is as strong as its bottom, a weaker top folds over at town speeds.
   static bool _engine(int a, int b, int up) => a == 7 && b == 1 && up == 0;
   static double _strength(int a, int b, int up) {
     if (_engine(a, b, up)) return 99;
-    final along = const [13.0, 22.0, 90.0, 90.0, 90.0, 90.0, 45.0, 22.0, 13.0][a];
-    return along * (up == 1 ? 0.5 : 1) * (along > 50 && b != 1 ? 0.6 : 1);
+    final along = const [13.0, 22.0, 90.0, 90.0, 90.0, 90.0, 60.0, 30.0, 16.0][a];
+    final level = a >= 6 ? (up == 1 ? 1.0 : 0.8) : (up == 1 ? 0.5 : 1.0);
+    return along * level * (along > 50 && b != 1 ? 0.6 : 1);
   }
 
   static double _density(int a, int b, int up) => _engine(a, b, up) ? 5 : (up == 1 ? 0.5 : 1.2);
