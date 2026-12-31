@@ -3,7 +3,7 @@ const el = id => document.getElementById(id);
 /// Everything that drives the car or turns the camera: keys, gamepad, mouse and fingers.
 export class Controls {
   constructor(canvas, onKey, onFinger){
-    this.keys = {}; this.held = []; this.stick = 0; this.pressed = {}; this.wheel = null; this.fingers = new Map(); this.yaw = this.pitch = 0; this.zoom = 1; this.spin = [0, 0];
+    this.keys = {}; this.held = [[], []]; this.stick = this.stick2 = 0; this.pressed = {}; this.wheel = null; this.fingers = new Map(); this.yaw = this.pitch = 0; this.zoom = 1; this.spin = [0, 0];
     addEventListener('keydown', e => { if (e.ctrlKey || e.metaKey || e.altKey || /^(Enter|Space)$/.test(e.code) && e.target.closest?.('button, a')) return; this.keys[e.code] = true; if (!e.repeat) onKey(e.code); if (/^(Space|Arrow|Enter)/.test(e.code) && e.target.type !== 'range') e.preventDefault(); });
     addEventListener('keyup', e => { this.keys[e.code] = false; });
     addEventListener('blur', () => { this.keys = {}; this.pressed = {}; this.turnWheel(null); for (const b of document.querySelectorAll('#pedals button')) b.classList.remove('on'); });
@@ -35,30 +35,36 @@ export class Controls {
     for (const n of ['pointerup', 'pointercancel']) c.addEventListener(n, e => { f.delete(e.pointerId); if (!f.size) c.classList.remove('held'); });
     c.addEventListener('wheel', e => { e.preventDefault(); this.zoom *= Math.exp(e.deltaY*(e.deltaMode ? 0.04 : e.ctrlKey ? 0.01 : 0.0013)); }, {passive: false});
   }
-  pad(){ for (const p of navigator.getGamepads ? navigator.getGamepads() : []) if (p?.connected && p.buttons.length > 7) return p; }
+  /// The gamepad of player [n], by the order they are plugged in.
+  pad(n = 0){ return [...(navigator.getGamepads ? navigator.getGamepads() : [])].filter(p => p?.connected && p.buttons.length > 7)[n]; }
 
   /// Gamepad buttons that went down since the last call, by their number in the standard layout.
   /// The d-pad repeats while it is held.
-  presses(dt){
-    const p = this.pad(), out = [];
+  presses(dt, player = 0){
+    const p = this.pad(player), held = this.held[player], out = [];
     for (let n = 0; n < 16; n++){
-      const down = !!p?.buttons[n]?.pressed, was = this.held[n];
-      if (!down){ this.held[n] = undefined; continue; }
-      if (was === undefined){ out.push(n); this.held[n] = 0.4; }
-      else if (n >= 12 && (this.held[n] = was - dt) <= 0){ out.push(n); this.held[n] = 0.12; }
+      const down = !!p?.buttons[n]?.pressed, was = held[n];
+      if (!down){ held[n] = undefined; continue; }
+      if (was === undefined){ out.push(n); held[n] = 0.4; }
+      else if (n >= 12 && (held[n] = was - dt) <= 0){ out.push(n); held[n] = 0.12; }
     }
     return out;
   }
 
-  /// What the driver wants, stick and pedals from -1 or 0 to 1.
-  drive(dt){
-    const k = this.keys, t = this.pressed, gas = k.KeyW || k.ArrowUp || t.gas ? 1 : 0, brk = k.KeyS || k.ArrowDown || t.brake ? 1 : 0, p = this.pad(), menu = document.body.classList.contains('menu');
+  /// What the driver wants, stick and pedals from -1 or 0 to 1. [player] is 0 or 1 when two play, else left out:
+  /// then both sets of keys drive the one car.
+  drive(dt, player){
+    const k = this.keys, two = player !== undefined, t = player === 1 ? {} : this.pressed, menu = document.body.classList.contains('menu');
+    const letters = player === 1 ? [] : ['KeyW', 'KeyS', 'KeyA', 'KeyD'], arrows = player === 0 ? [] : ['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'];
+    const key = i => k[letters[i]] || k[arrows[i]], gas = key(0) || t.gas ? 1 : 0, brk = key(1) || t.brake ? 1 : 0, p = this.pad(player || 0);
+    const space = player === 1 ? k.ShiftRight || k.Enter || k.ControlRight : k.Space;
     // A selects in the menu, so it is the handbrake only while the menu is closed.
-    const hb = !!(k.Space || t.hand || p?.buttons[5].pressed || !menu && p?.buttons[0].pressed);
+    const hb = !!(space || t.hand || p?.buttons[5].pressed || (two || !menu) && p?.buttons[0].pressed);
     if (p){ const q = JSON.parse(simPad(p.axes[0] || 0, -(p.axes[1] || 0), p.buttons[6].value, p.buttons[7].value)); if (q.stick || q.gas || q.brake) return {stick: q.stick, y: q.stickY, gas: q.gas, brk: q.brake, hb}; }
-    if (this.wheel !== null){ this.stick = Math.sign(this.wheel)*Math.abs(this.wheel)**1.4; return {stick: this.stick, y: 0, gas, brk, hb}; }
-    const to = (k.KeyD || k.ArrowRight ? 1 : 0) - (k.KeyA || k.ArrowLeft ? 1 : 0); this.stick += (to - this.stick)*Math.min(1, dt*12); if (!to && Math.abs(this.stick) < 0.004) this.stick = 0;
-    return {stick: this.stick, y: 0, gas, brk, hb};
+    if (player !== 1 && this.wheel !== null){ this.stick = Math.sign(this.wheel)*Math.abs(this.wheel)**1.4; return {stick: this.stick, y: 0, gas, brk, hb}; }
+    const name = player === 1 ? 'stick2' : 'stick', to = (key(3) ? 1 : 0) - (key(2) ? 1 : 0);
+    this[name] += (to - this[name])*Math.min(1, dt*12); if (!to && Math.abs(this[name]) < 0.004) this[name] = 0;
+    return {stick: this[name], y: 0, gas, brk, hb};
   }
 
   /// How the camera was moved since the last call. It keeps swinging a little after a flick.

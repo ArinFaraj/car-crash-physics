@@ -10,6 +10,7 @@ import {Plates, Decals, Flecks} from './effects.js';
 import {Stamps, CarScars, WallScars} from './scars.js';
 import {Controls} from './controls.js';
 import {Recorder, read, pack, unpack} from './moment.js';
+import {MODES, Arena, hud, result} from './game.js';
 
 const $ = id => document.getElementById(id), V = THREE.Vector3;
 const hash = new URLSearchParams(location.hash.slice(1)), num = (k, d) => hash.has(k) ? +hash.get(k) : d;
@@ -67,19 +68,26 @@ function keepPace(ms){
 }
 function size(){
   const w = innerWidth, h = innerHeight; let r = Math.min(num('scale', devicePixelRatio), lite ? 1.75 : 2);
-  sharp = Math.max(sharp, 0.6/Math.max(r, 1)); r *= sharp; renderer.setPixelRatio(r); renderer.setSize(w, h, false); composer.setPixelRatio(r); composer.setSize(w, h); depthRT.setSize(Math.round(w*r), Math.round(h*r)); smoke.mat.uniforms.res.value.set(w*r, h*r);
-  camera.aspect = w/h; camera.updateProjectionMatrix(); grade.uniforms.aspect.value = w/h;
+  sharp = Math.max(sharp, 0.6/Math.max(r, 1)); r *= sharp; renderer.setPixelRatio(r); renderer.setSize(w, h, false);
+  const [vw, vh] = viewSize(); composer.setPixelRatio(r); composer.setSize(vw, vh); depthRT.setSize(Math.round(vw*r), Math.round(vh*r)); smoke.mat.uniforms.res.value.set(vw*r, vh*r);
+  camera.aspect = vw/vh; camera.updateProjectionMatrix(); grade.uniforms.aspect.value = vw/vh;
 }
+const split = () => !!game && game.view === 'split';
+// Side by side on a wide screen, one above the other on a tall one.
+const viewSize = () => !split() ? [innerWidth, innerHeight] : innerWidth >= innerHeight ? [Math.floor(innerWidth/2), innerHeight] : [innerWidth, Math.floor(innerHeight/2)];
 
 let state, mine, other, sun, ground, folds, stamps, smoke, plates, decals, flecks, marks, walls, lot, scars = [];
+// The game being played, if any: its kind, how the screen is shared and whether it has ended.
+let game = null, arena, scenes, propsAll = [], setup = {mode: 'derby', view: 'split'};
 let model = '', paint = 'red', owed = {}, slow = false, lattice = false, last = 0, shake = 0, hardest = 0, busy = false, paused = false, late = 0, again = null, replay = null, controls, props = [], cement, seeThrough;
 const cars = {}, velocity = new V(), before = new V(), tape = new Recorder();
 
 function restart(){
-  was.ok = false; mine.reset(); other.reset(); smoke.clear(); plates.clear(); decals.clear(); flecks.clear(); marks.clear(); for (const s of scars) s.clear(); walls.clear();
+  was.ok = false; arena?.clear(); mine.reset(); other.reset(); smoke.clear(); plates.clear(); decals.clear(); flecks.clear(); marks.clear(); for (const s of scars) s.clear(); walls.clear();
   owed = {}; hardest = 0; late = 0; before.set(NaN, 0, 0);
 }
 function begin(name, kmh){
+  if (game) leaveGame();
   if (name) simTest(name, kmh); else simSelect(model);
   restart(); tape.start({car: model, paint, test: name, kmh}); again = name && {name, kmh}; hold(false);
   $('last').textContent = name ? `${first(name)} ${kmh}` : 'Reset';
@@ -91,7 +99,7 @@ function run(name){
 }
 const first = t => t[0].toUpperCase() + t.slice(1);
 const showSpeed = () => { $('kmhv').textContent = $('kmh').value + ' km/h'; };
-const mend = () => { simRepair(); restart(); };
+const mend = () => { if (game) return; simRepair(); restart(); };
 function hold(on){ paused = on; $('pause').classList.toggle('on', on); $('pause').querySelector('use').setAttribute('href', on ? '#i-play' : '#i-pause'); }
 
 async function pick(name){
@@ -109,7 +117,8 @@ const IDLE = {stick: 0, y: 0, gas: 0, brk: 0, hb: false};
 /// Moves everything on by [dt] and the camera by [view]. The camera also turns while time stands still.
 function step(dt, i = IDLE, view = dt){
   state = JSON.parse(simStep(i.stick, i.y, i.gas, i.brk, i.hb, dt, view)); if (dt > 0){
-    mine.update(state, dt); other.update(state.other, dt); mine.lamps(true, state.brake > 0.05); other.lamps(false, false);
+    for (const i of state.match?.respawned || []){ [mine, other][i].reset(); scars[i].clear(); }
+    mine.update(state, dt); other.update(state.other, dt); mine.lamps(true, state.brake > 0.05); other.lamps(!!game, false);
     state.props.forEach((q, n) => { props[n].position.set(...toView(q[0], q[1], q[2])); props[n].quaternion.copy(turnOf(q.slice(3))); });
     const p = new V(...toView(state.x, state.y, state.z)); velocity.copy(p).sub(before).divideScalar(Math.max(dt, 1e-4)); before.copy(p); if (!(velocity.length() < 90)) velocity.set(0, 0, 0);
     effects(dt); smoke.update(dt, camera.position); plates.update(dt); decals.update(dt); flecks.update(dt);
@@ -127,6 +136,7 @@ function effects(dt){
     marks.add(i, hub, slip > 0.22 && fast > 0.8 ? Math.min(0.62, slip*0.75) : 0);
     if (slip > 0.35 && Math.random() < dt*30*slip*Math.min(1, fast/4)) smoke.add(hub.clone().add(new V(r()*0.3, 0.1, r()*0.3)), velocity.clone().multiplyScalar(0.22).add(new V(r(), 0.5, r())), 0.20, 0.9, 1.0 + Math.random()*1.2, 0.24*slip);
   });
+  if (game) second(dt);
   const hit = new V(...toView(...w.hitPoint));
   if (w.impulse > 250) crash(hit, velocity, w.impulse, onStone(hit));
   else if (w.impulse > 40 && fast > 4) flecks.sparks(hit, velocity, due('sparks', Math.min(5, w.impulse/40)), 3);
@@ -135,7 +145,7 @@ function effects(dt){
     walls.mark(scars[0].meet(p => { for (const s of close){ const f = walls.face(s, p); if (f) return f; } return null; }, dt), dt, mine.paint);
   } else scars[0].last = null;
   const o = state.other.wreck;
-  if (o.impulse > 20){
+  if (o.impulse > 20 && centreOf(mine).distanceTo(centreOf(other)) < 6.5){
     const h = new V(...toView(...o.hitPoint)), mid = c => new V(0, 0, 0).applyMatrix4(c.root.matrix), toward = mid(other).sub(mid(mine)).setY(0).normalize();
     for (const [k, way] of [[0, -1], [1, 1]]){ const n = toward.clone().multiplyScalar(way); scars[k].meet((p, q) => q.dot(n) < -0.3 ? {n} : null, dt, h); }
   } else scars[1].last = null;
@@ -145,6 +155,24 @@ function effects(dt){
     smoke.add(at, v.clone().multiplyScalar(0.5).add(new V(r()*0.4, 1.1 + Math.random()*0.7, r()*0.4)), 0.09, 0.42, 1.1 + Math.random()*1.1, 0.17, 0.05);
   }
   shake *= Math.exp(-6*dt);
+}
+
+// What only the car of the second player leaves behind: tyre marks and the bits of its own crashes.
+const lastOther = new V(NaN, 0, 0), otherVel = new V();
+function second(dt){
+  const o = state.other, p = new V(...toView(o.x, o.y, o.z)); otherVel.copy(p).sub(lastOther).divideScalar(Math.max(dt, 1e-4)); lastOther.copy(p); if (!(otherVel.length() < 90)) otherVel.set(0, 0, 0);
+  o.wheels.forEach((q, i) => {
+    const at = new V(...toView(...q.touch)); at.y += 0.004;
+    const slip = q.contact && !q.gone && q.x > 0.6 ? Math.min(1, Math.max(Math.abs(q.slip)*1.6, Math.abs(q.slipLat)*2.2)) : 0;
+    marks.add(i + 4, at, slip > 0.22 && otherVel.length() > 0.8 ? Math.min(0.62, slip*0.75) : 0);
+  });
+  const hit = new V(...toView(...o.wreck.hitPoint)); if (o.wreck.impulse > 250) crash(hit, otherVel, o.wreck.impulse, onStone(hit));
+  for (const e of state.match.events){
+    if (e.kind !== 'mine' && e.kind !== 'tnt') continue;
+    const at = new V(...toView(...e.at)); at.y += 0.4; flecks.sparks(at, new V(), e.kind === 'tnt' ? 90 : 45, 11);
+    for (let i = 0; i < (e.kind === 'tnt' ? 22 : 10); i++){ const c = ball(1 + 2*Math.random()); c.y = Math.abs(c.y); smoke.add(at.clone().add(c.clone().multiplyScalar(0.3)), c.multiplyScalar(2), 0.3, 1.8, 0.8 + Math.random(), 0.7, Math.random() < 0.5 ? 0.1 : 0.9); }
+    shake = 1;
+  }
 }
 
 const onStone = p => lot.blocks.some(s => { const at = toView(...s.at); return !s.radius && s.mesh.visible && Math.hypot(p.x - at[0], p.z - at[2]) < Math.hypot(s.half[0], s.half[1]) + 0.8; });
@@ -195,19 +223,54 @@ function between(wall, a, b){
   }
   return lo < hi;
 }
-function look(){
-  const c = state.cam, from = new V(...toView(...c.pivot)), ahead = new V(...toView(...c.target)); camera.position.set(...toView(...c.eye)); ahead.sub(camera.position);
+function look(c = state.cam, who = mine){
+  const from = new V(...toView(...c.pivot)), ahead = new V(...toView(...c.target)); camera.position.set(...toView(...c.eye)); ahead.sub(camera.position);
   camera.position.y = Math.max(c.floor + 0.22, camera.position.y);
   for (const w of lot.blocks) if (!w.radius) w.mesh.material = between(w.mesh, from, camera.position) ? seeThrough : cement;
+  // A camera outside the arena looks through the wall it is behind.
+  if (game) for (const w of lot.blocks) if (!w.radius){
+    const [x, y] = w.at, out = Math.abs(x) > 30 ? Math.sign(x)*(camera.position.x - x) > -2 : (y < 20 ? -camera.position.z - y < 2 : y > 60 && -camera.position.z - y > -2);
+    if (out && Math.max(w.half[0], w.half[1]) > 20) w.mesh.material = seeThrough;
+  }
   if (shake > 0.01 && !paused){ const t = performance.now()/1000; camera.position.x += Math.sin(t*61)*0.025*shake; camera.position.y += Math.sin(t*77)*0.02*shake; }
   camera.up.set(0, 1, 0); camera.lookAt(ahead.add(camera.position)); camera.rotateZ(-c.roll);
   // A tall narrow screen would cut the car off on both sides.
   const tall = Math.tan(num('fov', c.fov)*Math.PI/360), wide = Math.tan(21*Math.PI/180)/camera.aspect; camera.fov = 2*Math.atan(Math.min(1.05, Math.max(tall, wide)))*180/Math.PI;
   camera.updateProjectionMatrix(); camera.updateMatrixWorld();
-  const near = centreOf(mine).setY(0); sun.target.position.copy(near); sun.position.copy(near).addScaledVector(sun.userData.dir, 60); sun.target.updateMatrixWorld();
+  light(centreOf(who).setY(0), 8);
+}
+// Shadows are drawn only around the place the camera is on.
+function light(near, half){
+  const s = sun.shadow.camera; if (s.right !== half){ Object.assign(s, {left: -half, right: half, top: half, bottom: -half}); s.updateProjectionMatrix(); }
+  sun.target.position.copy(near); sun.position.copy(near).addScaledVector(sun.userData.dir, 60); sun.target.updateMatrixWorld();
   [mine, other].forEach((v, i) => { const e = v.root.matrix.elements; ground.u.spots.value[i].set(0.84, 2.2, 0, 0); ground.u.spotAt.value[i].set(centreOf(v).x, centreOf(v).z, Math.atan2(e[8], e[10]), Math.max(0, e[5])); });
 }
 const centreOf = c => new V(0, 0, 0).applyMatrix4(c.root.matrix);
+
+// One camera that keeps both cars in the picture.
+const both = {at: null, far: 0};
+function lookBoth(dt){
+  const a = centreOf(mine), b = centreOf(other), mid = a.clone().add(b).multiplyScalar(0.5).setY(0);
+  camera.fov = 42; camera.updateProjectionMatrix();
+  const tan = Math.tan(21*Math.PI/180), far = Math.max(22, (Math.abs(a.x - b.x)/2 + 6)/(tan*camera.aspect), (Math.abs(a.z - b.z)/2 + 5)/tan*1.05);
+  if (!both.at){ both.at = mid.clone(); both.far = far; }
+  const k = 1 - Math.exp(-4*dt); both.at.lerp(mid, k); both.far += (far - both.far)*k;
+  camera.position.set(both.at.x, both.far*0.84, both.at.z + both.far*0.54); camera.up.set(0, 1, 0); camera.lookAt(both.at);
+  if (shake > 0.01 && !paused){ const t = performance.now()/1000; camera.position.x += Math.sin(t*61)*0.08*shake; }
+  camera.updateMatrixWorld(); light(both.at.clone(), Math.min(34, Math.max(10, a.distanceTo(b)/2 + 8)));
+  for (const w of lot.blocks) if (!w.radius) w.mesh.material = cement;
+}
+function picture(now, dt){
+  if (!game){ look(); return draw(now); }
+  if (game.view === 'shared'){ lookBoth(dt); return draw(now); }
+  const [w, h] = viewSize(), wide = innerWidth >= innerHeight;
+  renderer.setScissorTest(true);
+  [[state.cam, mine], [state.cam2, other]].forEach(([c, who], i) => {
+    const x = wide ? i*w : 0, y = wide ? 0 : (1 - i)*h; renderer.setViewport(x, y, w, h); renderer.setScissor(x, y, w, h);
+    look(c, who); draw(now);
+  });
+  renderer.setScissorTest(false); renderer.setViewport(0, 0, innerWidth, innerHeight);
+}
 
 const hidden = [], swapped = [], flat = new THREE.MeshBasicMaterial({colorWrite: false}), was = {vp: new THREE.Matrix4(), car: new THREE.Matrix4(), ok: false};
 function draw(now){
@@ -222,7 +285,7 @@ function draw(now){
   }
   const g = grade.uniforms, vp = new THREE.Matrix4().multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
   g.tDepth.value = depthRT.depthTexture; g.back.value.copy(vp).invert(); g.carInv.value.copy(mine.root.matrix).invert(); g.prev.value.copy(was.vp); g.carWas.value.copy(was.car);
-  g.blur.value = driving && was.ok && !lite ? 0.5 : 0; g.rush.value = state.cam.watching ? 0 : state.cam.vignette;
+  g.blur.value = driving && was.ok && !lite && !game ? 0.5 : 0; g.rush.value = game || state.cam.watching ? 0 : state.cam.vignette;
   composer.render();
   was.vp.copy(vp); was.car.copy(mine.root.matrix); was.ok = !paused;
 }
@@ -236,18 +299,58 @@ function frame(now){
   requestAnimationFrame(frame); if (busy) return;
   if (last) keepPace(now - last);
   const real = last ? Math.min(0.1, (now - last)/1000) : 1/60; last = now;
-  for (const n of controls.presses(real)) padButton(n); if (busy) return;
+  for (let p = 0; p < 2; p++) for (const n of controls.presses(real, p)) padButton(n, p); if (busy) return;
   const c = controls.camera(real); simCam(c.yaw, c.pitch, c.zoom, c.held);
-  let ms = 0, i = IDLE; const wants = controls.drive(real);
-  if (paused && !replay && (wants.gas || wants.brk)) hold(false);
+  let ms = 0, i = IDLE, wants;
+  if (game){ const two = controls.drive(real, 1); wants = controls.drive(real, 0); simInput2(two.stick, two.y, two.gas, two.brk, two.hb); }
+  else wants = controls.drive(real);
+  if (paused && !replay && !game && (wants.gas || wants.brk)) hold(false);
   if (!paused){
     late += real*1000*(slow ? SLOW : 1); if (late > 66) late = 33;
-    if (replay) ({ms, i} = nextOf(replay)); else { ms = Math.min(33, Math.floor(late), Math.max(5, Math.round(BUDGET/cost))); if (ms){ late -= ms; i = tape.take(ms, wants); } }
+    if (replay) ({ms, i} = nextOf(replay)); else { ms = Math.min(33, Math.floor(late), Math.max(5, Math.round(BUDGET/cost))); if (ms){ late -= ms; i = game ? wants : tape.take(ms, wants); } }
   }
   const since = performance.now(); step(ms/1000, i, real);
   // On a slow machine a hard crash runs in slow motion instead of in jumps.
   if (ms > 4){ const took = (performance.now() - since)/ms; cost += (took - cost)*(took > cost ? 0.5 : 0.15); }
-  look(); draw(now); tell();
+  if (game) follow(now);
+  picture(now, real); tell();
+}
+
+// The score, the things lying around and the end of a game.
+function follow(now){
+  const m = state.match; if (!m) return;
+  arena.update(m, [centreOf(mine), centreOf(other)], now/1000); hud(m);
+  if (m.winner !== undefined && !game.over){
+    game.over = true; const [title, line] = result(m); setTimeout(() => { if (game?.over) card(title, line, false); }, 1200);
+  }
+}
+
+// The card shown while a game is paused or over.
+function card(title, line, resume){
+  $('endt').textContent = title; $('endl').textContent = line; $('resume').hidden = !resume; $('end').hidden = false; chosen = 0;
+}
+function pauseGame(on){ if (!game || game.over) return; hold(on); if (on) card('Paused', MODES[game.mode].name, true); else $('end').hidden = true; }
+function scene_(isArena){
+  lot = scenes[isArena ? 1 : 0]; scenes.forEach((s, i) => { for (const b of s.solids) b.mesh.visible = i === +isArena && !hash.has('clear'); });
+  propsAll.forEach((p, i) => { p.visible = i < lot.props.length; }); props = propsAll;
+}
+function startGame(mode, view){
+  if (replay) leave();
+  setup = {mode, view}; scene_(true); game = {mode, view, over: false}; again = null; hold(false); menu(false);
+  simMatch(mode, 1 + Math.floor(Math.random()*1e6)); restart(); both.at = null; lastOther.set(NaN, 0, 0); other.setPaint(PAINTS[paint === 'blue' ? 'orange' : 'blue']);
+  document.body.classList.add('playing'); document.body.classList.toggle('split', view === 'split'); $('start').hidden = $('end').hidden = true; size(); step(1/60);
+}
+function leaveGame(){
+  if (!game) return; game = null; document.body.classList.remove('playing', 'split'); $('end').hidden = true; scene_(false); hold(false);
+  other.setPaint(PAINTS[paint === 'silver' ? 'white' : 'silver']); size();
+}
+function toFree(){ leaveGame(); $('start').hidden = true; begin(null, 0); menu(!fingers && innerWidth > 760); }
+function toStart(){ if (replay) leave(); if (game) leaveGame(); menu(false); begin(null, 0); $('start').hidden = false; chosen = 0; mark(); }
+function mark(){
+  for (const b of $('modes').children) b.classList.toggle('on', b.dataset.mode === setup.mode);
+  for (const b of $('views').children) b.classList.toggle('on', b.dataset.view === setup.view);
+  for (const b of $('startcars').children) b.classList.toggle('on', b.dataset.car === model);
+  $('viewrow').hidden = setup.mode === 'free'; $('how').hidden = setup.mode === 'free';
 }
 
 // A replay runs on the frames it was driven in.
@@ -295,19 +398,27 @@ function menu(on){ document.body.classList.toggle('menu', on); $('open').setAttr
 /// right stick camera back, d-pad up pause and down lattice.
 const PAD_KEYS = {2: 'Enter', 3: 'KeyF', 4: 'KeyT', 8: 'KeyR', 9: 'KeyM', 11: 'KeyC', 12: 'KeyP', 13: 'KeyL'};
 let act = {}, chosen = 0;
-const choices = () => [...$('menu').querySelectorAll('button, input')].filter(e => e.offsetParent);
+const layer = () => !$('start').hidden ? $('start') : !$('end').hidden ? $('end') : $('menu');
+const choices = () => [...layer().querySelectorAll('button, input')].filter(e => e.offsetParent);
 function choose(to){
   const all = choices(); chosen = (to + all.length) % all.length; all[chosen].focus(); all[chosen].scrollIntoView({block: 'nearest'});
 }
 function speed(by){ $('kmh').value = +$('kmh').value + by; showSpeed(); }
-function padButton(n){
+function padButton(n, player){
   document.body.classList.add('padded');
-  if (document.body.classList.contains('menu')){
+  if (game && $('end').hidden){
+    if (n === 9) pauseGame(true); else if (n === 3) simAsk(player);
+    return;
+  }
+  const covered = !$('start').hidden || !$('end').hidden;
+  if (covered || document.body.classList.contains('menu')){
     const e = choices()[chosen], on = document.activeElement === e, side = n === 14 ? -1 : n === 15 ? 1 : 0;
-    if (n === 1) return menu(false);
+    if (n === 1) return !$('end').hidden ? pauseGame(false) : menu(false);
+    if (covered && n === 9) return !$('end').hidden ? pauseGame(false) : $('play').click();
     if (side && on && e.type === 'range') return speed(10*side);
     if (n >= 12) return choose(on ? chosen + (n === 12 || n === 14 ? -1 : 1) : chosen);
-    if (n === 0){ if (!on) return choose(chosen); e.click(); if (!busy && document.body.classList.contains('menu')) choose(chosen); return; }
+    if (n === 0){ if (!on) return choose(chosen); e.click(); if (!busy && (document.body.classList.contains('menu') || !$('start').hidden)) choose(chosen); return; }
+    if (covered) return;
   }
   if (n === 14 || n === 15){ speed(n === 14 ? -10 : 10); return toast($('kmhv').textContent); }
   act[PAD_KEYS[n]]?.();
@@ -321,15 +432,19 @@ async function boot(){
   Object.assign(sun.shadow.camera, {left: -8, right: 8, top: 8, bottom: -8, near: 1, far: 130}); scene.add(sun, sun.target);
   ground = makeGround(sky, 'tex/'); scene.add(ground.mesh); folds = foldPicture();
 
-  const names = JSON.parse(simInit()).map(m => m.model); lot = JSON.parse(simLot()); lot.blocks = lot.solids.filter(s => !s.grid);
+  const names = JSON.parse(simInit()).map(m => m.model); scenes = [JSON.parse(simLot(false)), JSON.parse(simLot(true))];
   cement = concrete('tex/'); seeThrough = cement.clone(); Object.assign(seeThrough, {transparent: true, opacity: 0.16, depthWrite: false});
   const steel = new THREE.MeshStandardMaterial({color: 0x8b8d8c, metalness: 0.8, roughness: 0.45});
-  for (const s of lot.solids){
-    if (s.grid){ const m = rampMesh(s, cement); m.castShadow = m.receiveShadow = true; m.visible = !hash.has('clear'); scene.add(m); s.mesh = m; continue; }
-    const m = s.radius ? new THREE.Mesh(new THREE.CylinderGeometry(s.radius, s.radius, s.height, 28), steel) : new THREE.Mesh(boxGeo(s.half[0]*2, s.half[2]*2, s.half[1]*2, 3), cement);
-    m.position.set(...toView(...s.at)); if (s.yaw) m.rotation.y = s.yaw; m.castShadow = m.receiveShadow = true; m.visible = !hash.has('clear'); scene.add(m); s.mesh = m; if (!s.radius) m.userData.half = new V(s.half[0], s.half[2], s.half[1]);
+  for (const one of scenes){
+    one.blocks = one.solids.filter(s => !s.grid);
+    for (const s of one.solids){
+      if (s.grid){ const m = rampMesh(s, cement); m.castShadow = m.receiveShadow = true; scene.add(m); s.mesh = m; continue; }
+      const m = s.radius ? new THREE.Mesh(new THREE.CylinderGeometry(s.radius, s.radius, s.height, 28), steel) : new THREE.Mesh(boxGeo(s.half[0]*2, s.half[2]*2, s.half[1]*2, 3), cement);
+      m.position.set(...toView(...s.at)); if (s.yaw) m.rotation.y = s.yaw; m.castShadow = m.receiveShadow = true; scene.add(m); s.mesh = m; if (!s.radius) m.userData.half = new V(s.half[0], s.half[2], s.half[1]);
+    }
   }
-  props = lot.props.map((_, i) => { const m = barrelMesh(i); m.castShadow = m.receiveShadow = true; scene.add(m); return m; });
+  propsAll = Array.from({length: Math.max(...scenes.map(s => s.props.length))}, (_, i) => { const m = barrelMesh(i); m.castShadow = m.receiveShadow = true; scene.add(m); return m; });
+  scene_(false); arena = new Arena(scene);
   smoke = new Smoke(scene, SUN); smoke.mat.uniforms.light.value.setRGB(1.25, 1.18, 1.08); smoke.mat.uniforms.shade.value.setRGB(0.55, 0.58, 0.64);
   plates = new Plates(scene, ground.u, block); decals = new Decals(scene, ground.u, block); flecks = new Flecks(scene, SUN); marks = new Marks(scene); stamps = new Stamps(renderer); walls = new WallScars(renderer, scene, stamps);
 
@@ -348,6 +463,7 @@ async function boot(){
   for (const [name, speed] of [['wall', 110], ['car side', 90]]){ simTest(name, speed); restart(); for (let i = 0; i < 30; i++){ step(1/60); look(); if (i % 10 === 9){ draw(i); await new Promise(done => setTimeout(done)); } } }
   simSelect(model); restart(); shake = 0; if (hash.has('moment')) await openMoment(hash.get('moment')); else begin(hash.get('test'), +$('kmh').value);
   $('note').style.display = 'none'; window.demoReady = true; requestAnimationFrame(frame);
+  if (!['test', 'moment', 'car', 'kmh'].some(k => hash.has(k))) toStart();
 }
 /// #still&test=wall&skip=2 stops the picture two seconds after the start of a test.
 async function still(){
@@ -366,6 +482,13 @@ function ui(names){
   const dabs = Object.entries(PAINTS).map(([k, c]) => { const b = button('paint', '', () => { paint = k; mine.setPaint(c); mark(); }); b.style.background = '#' + new THREE.Color(c[0], c[1], c[2]).getHexString(); b.title = b.ariaLabel = k; b.dataset.paint = k; return b; }), mark = () => dabs.forEach(b => b.classList.toggle('on', b.dataset.paint === paint)); mark();
   const repeat = () => { if (replay) return play().then(() => hold(false)); if (again) begin(again.name, +$('kmh').value); else begin(null, 0); };
   const slower = () => { slow = !slow; for (const id of ['slow', 'reslow']) $(id).classList.toggle('on', slow); };
+  for (const [id, m] of Object.entries(MODES)) button('modes', '', () => { setup.mode = id; mark(); }).dataset.mode = id;
+  for (const b of $('modes').children){ const m = MODES[b.dataset.mode]; b.innerHTML = `<b>${m.name}</b><small>${m.text}</small>`; }
+  for (const [id, name] of [['split', 'Split screen'], ['shared', 'One screen']]) button('views', name, () => { setup.view = id; mark(); }).dataset.view = id;
+  for (const n of names) button('startcars', first(n), () => pick(n).then(mark)).dataset.car = n;
+  $('play').onclick = () => { if (busy) return; if (setup.mode === 'free') toFree(); else startGame(setup.mode, setup.view); $('play').blur(); };
+  $('resume').onclick = () => pauseGame(false); $('rematch').onclick = () => { if (!busy) startGame(game.mode, game.view); $('rematch').blur(); };
+  $('tostart').onclick = () => { if (!busy) toStart(); }; $('home').onclick = () => { if (!busy) toStart(); $('home').blur(); };
   act = {KeyF: () => { if (replay) return; mend(); tape.repaired(); }, KeyR: () => { if (replay) leave(); begin(null, 0); }, KeyT: slower, KeyC: () => simBehind(), KeyH: () => document.body.classList.toggle('bare'), KeyP: () => hold(!paused), KeyM: () => menu(!document.body.classList.contains('menu')), Enter: repeat, Escape: () => menu(false),
     KeyL: () => { lattice = !lattice; $('lattice').classList.toggle('on', lattice); mine.showLattice(lattice); other.showLattice(lattice); step(0); }};
   $('lattice').classList.toggle('on', lattice);
@@ -375,11 +498,17 @@ function ui(names){
   for (const n of ['fullscreenchange', 'webkitfullscreenchange']) document.addEventListener(n, () => $('full').querySelector('use').setAttribute('href', whole() ? '#i-small' : '#i-full'));
   if (matchMedia('(display-mode: fullscreen), (display-mode: standalone)').matches && !whole()) $('full').hidden = true;
   controls = new Controls($('c'), code => {
-    if (busy) return; act[code]?.(); const n = /^Digit([1-9])$/.exec(code); if (n && !replay) run(lot.tests[n[1] - 1]);
+    if (busy || !$('start').hidden) return;
+    if (game){
+      if (code === 'Escape' || code === 'KeyM' || code === 'KeyP') pauseGame(!paused);
+      else if (code === 'KeyF') simAsk(0); else if (code === 'Period') simAsk(1);
+      return;
+    }
+    act[code]?.(); const n = /^Digit([1-9])$/.exec(code); if (n && !replay) run(lot.tests[n[1] - 1]);
   }, () => { document.body.classList.remove('padded'); if (!document.body.classList.contains('fingers')){ document.body.classList.add('fingers'); } });
   $('c').addEventListener('pointerdown', () => { if (document.body.classList.contains('fingers')) menu(false); });
   addEventListener('pointerdown', () => document.body.classList.remove('padded'));
   document.body.classList.toggle('fingers', fingers); menu(!fingers && innerWidth > 760);
 }
-window.demo = {get mine(){ return mine; }, get other(){ return other; }, get state(){ return state; }, get tape(){ return tape; }, get replay(){ return replay; }, scene, renderer, camera, run, begin, save, menu};
+window.demo = {startGame, toStart, get game(){ return game; }, get mine(){ return mine; }, get other(){ return other; }, get state(){ return state; }, get tape(){ return tape; }, get replay(){ return replay; }, scene, renderer, camera, run, begin, save, menu};
 boot().catch(fail);

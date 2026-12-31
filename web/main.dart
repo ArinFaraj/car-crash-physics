@@ -16,6 +16,10 @@ DamageData? wreckData;
 CrashLot lot = CrashLot();
 Wreck? wreck, parked;
 double hitImpulse = 0;
+Match? match;
+final ChaseCamera cam2 = ChaseCamera();
+PlayerDriver driver2 = PlayerDriver();
+var _input2 = (stick: 0.0, stickY: 0.0, gas: 0.0, brake: 0.0, handbrake: false);
 _Shown? _shown, _parkedShown;
 
 // Physics runs in fixed steps, so a frame falls between two of them. It shows the blend of both.
@@ -51,6 +55,9 @@ void main() {
   globalContext.setProperty('simInit'.toJS, _init.toJS);
   globalContext.setProperty('simSelect'.toJS, _select.toJS);
   globalContext.setProperty('simStep'.toJS, _step.toJS);
+  globalContext.setProperty('simInput2'.toJS, _setInput2.toJS);
+  globalContext.setProperty('simMatch'.toJS, _startMatch.toJS);
+  globalContext.setProperty('simAsk'.toJS, _ask.toJS);
   globalContext.setProperty('simPad'.toJS, _pad.toJS);
   globalContext.setProperty('simSet'.toJS, _set.toJS);
   globalContext.setProperty('simTuning'.toJS, _tuning.toJS);
@@ -100,6 +107,7 @@ bool _select(String model) {
   driver = PlayerDriver(spec.cls == 'commercial' || spec.cls == 'industrial' ? SteerParams.truck : SteerParams.car);
   accumulator = 0;
   cam.reset();
+  match = null;
   lot = CrashLot();
   _odd = _bends = _parkedBends = false;
   _shown = _parkedShown = null;
@@ -107,18 +115,19 @@ bool _select(String model) {
   return true;
 }
 
-String _lot() {
+String _lot(bool arena) {
   final src = globalContext.getProperty<JSObject>('DAMAGE_DATA'.toJS);
   wreckData = DamageData({
     for (final f in DamageData.files)
       if (src.getProperty<JSString?>(f.toJS) case final text?) f: text.toDart,
   });
+  final shown = CrashLot(arena: arena);
   return jsonEncode({
     'tests': CrashLot.tests,
     'stunts': CrashLot.stunts,
-    'props': [for (final p in lot.props) p.name],
+    'props': [for (final p in shown.props) p.name],
     'solids': [
-      for (final s in lot.solids)
+      for (final s in shown.solids)
         switch (s) {
           BoxSolid() => {'at': _list(s.centre), 'half': _list(s.half), 'yaw': s.yaw},
           PoleSolid() => {
@@ -150,6 +159,67 @@ Map<String, Object> _hill(HillSolid s) {
 }
 
 List<double> _list(V3 v) => [v.x, v.y, v.z];
+
+// Both cars start in the arena, each driven by a player.
+void _startMatch(String mode, int seed) {
+  final c = car;
+  if (c == null || wreckData == null) return;
+  _select(c.spec.model);
+  lot = CrashLot(arena: true);
+  match = Match(mode, CrashLot.spots, seed: seed);
+  driver2 = PlayerDriver(driver.params);
+  _input2 = (stick: 0, stickY: 0, gas: 0, brake: 0, handbrake: false);
+  _spawn(0, CrashLot.spawns[0].$1, CrashLot.spawns[0].$2);
+  _spawn(1, CrashLot.spawns[1].$1, CrashLot.spawns[1].$2);
+  cam2.reset();
+}
+
+// A whole new car for one player.
+void _spawn(int i, V3 at, double heading) {
+  final d = wreckData!, fresh = Car(car!.spec)..settle(1);
+  lot.place(fresh, at, heading, V3.zero);
+  final w = Wreck(fresh, d, lot.solids);
+  final glass = _glass[fresh.spec.model];
+  if (glass != null) w.glaze(glass);
+  final metal = _metal[fresh.spec.model];
+  if (metal != null) w.dress(metal.$1, metal.$2);
+  if (i == 0) {
+    car = fresh;
+    wreck = w;
+    _shown = null;
+  } else {
+    parked = w;
+    _parkedShown = null;
+  }
+}
+
+void _ask(int i) => match?.ask(i);
+
+void _setInput2(double stick, double stickY, double gas, double brake, bool handbrake) =>
+    _input2 = (stick: stick, stickY: stickY, gas: gas, brake: brake, handbrake: handbrake);
+
+// Cars that were wrecked or repaired come back where they are, upright.
+List<int> _respawn() {
+  final m = match;
+  if (m == null || m.respawns.isEmpty) return const [];
+  final out = m.respawns.toList();
+  for (final i in out) {
+    final old = (i == 0 ? wreck : parked)!.car, f = old.forward;
+    const edge = CrashLot.half - 4;
+    var at = V3(clamp(old.pos.x, CrashLot.middle.x - edge, CrashLot.middle.x + edge),
+        clamp(old.pos.y, CrashLot.middle.y - edge, CrashLot.middle.y + edge), 0);
+    final away = (i == 0 ? parked : wreck)!.car.pos;
+    bool clear(V3 p) =>
+        V3(p.x - away.x, p.y - away.y, 0).len > 6 && !lot.solids.any((s) => s.near(V3(p.x, p.y, 0.6), 2.4));
+    if (!clear(at)) {
+      final free = CrashLot.spots.where(clear).toList()..sort((a, b) => (a - at).len.compareTo((b - at).len));
+      if (free.isNotEmpty) at = free.first;
+    }
+    _spawn(i, at, math.atan2(f.x, f.y));
+  }
+  m.respawns.clear();
+  return out;
+}
 
 void _repair() {
   final c = car, d = wreckData;
@@ -412,6 +482,23 @@ const _tick = 1 / 120;
 void _advance(Car c, double dt, double stick, double stickY, double gas, double brake, bool handbrake) {
   const h = _tick;
   accumulator += dt;
+  final m = match;
+  if (m != null) {
+    // Nobody moves during the countdown or after the end.
+    final go = m.started && !m.over;
+    final two = _input2;
+    if (!go) {
+      stick = stickY = gas = brake = 0;
+      handbrake = true;
+    }
+    driver2.apply(parked!.car,
+        stick: go ? two.stick : 0,
+        stickY: go ? two.stickY : 0,
+        gas: go ? two.gas : 0,
+        brake: go ? two.brake : 0,
+        handbrake: !go || two.handbrake,
+        dt: dt);
+  }
   if (gas > 0 || brake > 0 || stick.abs() > 0.2) cam.watching = false;
   driver.apply(c, stick: stick, stickY: stickY, gas: gas, brake: brake, handbrake: handbrake, dt: dt);
   while (accumulator >= h) {
@@ -420,7 +507,10 @@ void _advance(Car c, double dt, double stick, double stickY, double gas, double 
       _parkedShown = parked == null ? null : _Shown(parked!.car);
     }
     if (wreck case final w?) {
-      Wreck.stepAll([w, if (parked case final p?) p], h, props: lot.props);
+      final both = [w, if (parked case final p?) p];
+      m?.before(both, h);
+      Wreck.stepAll(both, h, props: lot.props);
+      m?.after(both, h);
       hitImpulse = math.max(hitImpulse, w.impulse);
     } else {
       c.step(h);
@@ -433,9 +523,10 @@ void _advance(Car c, double dt, double stick, double stickY, double gas, double 
 }
 
 String _step(double stick, double stickY, double gas, double brake, bool handbrake, double frameDt, double viewDt) {
-  final c = car;
-  if (c == null) return '{}';
+  if (car == null) return '{}';
   final dt = math.min(frameDt, 1 / 30);
+  final back = _respawn();
+  final c = car!;
   if (dt > 0) _advance(c, dt, stick, stickY, gas, brake, handbrake);
   if (_shown?.car != c) _shown = _Shown(c);
   final now = _shown!..blend(accumulator / _tick);
@@ -452,17 +543,25 @@ String _step(double stick, double stickY, double gas, double brake, bool handbra
     height: c.spec.box.z,
     groundZ: now.pos.z - _standing(c),
   );
+  final other = parked?.car;
+  if (match != null && other != null) {
+    final o = _parkedShown?.car == other ? _parkedShown! : (_parkedShown = _Shown(other));
+    final ahead = o.rot.rotate(V3.uy);
+    cam2.update(
+      dt: math.min(viewDt, 0.1),
+      pos: o.pos,
+      carYaw: math.atan2(ahead.x, ahead.y),
+      vel: other.vel,
+      forwardSpeed: other.speed,
+      halfLength: other.spec.box.y / 2,
+      height: other.spec.box.z,
+      groundZ: o.pos.z - _standing(other),
+    );
+  }
   return jsonEncode({
-    'cam': {
-      'eye': _list(cam.eye),
-      'pivot': _list(cam.pivot),
-      'target': _list(cam.target),
-      'floor': c.roads.fold(0.0, (z, r) => math.max(z, r.heightAt(cam.eye.x, cam.eye.y))),
-      'fov': cam.fov,
-      'roll': cam.roll,
-      'vignette': cam.vignette,
-      'watching': cam.watching,
-    },
+    'cam': _camera(cam, c),
+    if (match != null && other != null) 'cam2': _camera(cam2, other),
+    if (match case final m?) 'match': _matchState(m, back),
     ..._pose(c, wreck, now),
     'props': [
       for (final p in lot.props) [..._list(p.pos), p.rot.w, p.rot.x, p.rot.y, p.rot.z]
@@ -483,6 +582,43 @@ String _step(double stick, double stickY, double gas, double brake, bool handbra
     'brake': c.input.brake,
     'yawRate': c.angVel.z,
   });
+}
+
+Map<String, Object> _camera(ChaseCamera cam, Car c) => {
+      'eye': _list(cam.eye),
+      'pivot': _list(cam.pivot),
+      'target': _list(cam.target),
+      'floor': c.roads.fold<double>(0.0, (z, r) => math.max(z, r.heightAt(cam.eye.x, cam.eye.y))),
+      'fov': cam.fov,
+      'roll': cam.roll,
+      'vignette': cam.vignette,
+      'watching': cam.watching,
+    };
+
+Map<String, Object> _matchState(Match m, List<int> back) {
+  final out = {
+    'mode': m.mode,
+    'countdown': m.countdown,
+    'time': m.time,
+    if (m.winner != null) 'winner': m.winner!,
+    'respawned': back,
+    'players': [
+      for (final (i, f) in m.fighters.indexed)
+        {
+          'health': f.health,
+          'score': f.score,
+          'boost': f.boost,
+          'shield': f.shield,
+          'speed': (i == 0 ? car! : parked!.car).speed,
+        }
+    ],
+    'items': [
+      for (final item in m.items) [item.kind, item.at.x, item.at.y, item.live ? 1 : 0]
+    ],
+    'events': [...m.events],
+  };
+  m.events.clear();
+  return out;
 }
 
 // Where the frame of the body begins. Unlike the centre of mass it does not move inside a car that is crushed.

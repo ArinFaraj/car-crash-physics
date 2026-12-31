@@ -6,6 +6,37 @@ import 'solids.dart';
 import '../drive/vec.dart';
 
 class CrashLot {
+  /// The walled ground the games are played on, instead of the test lot.
+  final bool arena;
+  CrashLot({this.arena = false});
+
+  static const middle = V3(0, 40, 0);
+  static const half = 32.0;
+
+  /// Where the two players start, and which way they face.
+  static const spawns = [(V3(-24, 40, 0), 90 * deg), (V3(24, 40, 0), -90 * deg)];
+
+  /// Places in the arena with room to leave things.
+  static const spots = [
+    V3(0, 40, 0), V3(-10, 40, 0), V3(10, 40, 0), V3(0, 22, 0), V3(0, 58, 0), V3(-20, 20, 0), V3(20, 60, 0), //
+    V3(-20, 60, 0), V3(20, 20, 0), V3(-6, 50, 0), V3(6, 30, 0), V3(-26, 40, 0), V3(26, 40, 0), V3(-12, 14, 0), //
+    V3(12, 66, 0), V3(-12, 66, 0), V3(12, 14, 0), V3(-26, 54, 0), V3(26, 26, 0),
+  ];
+
+  static const _rampLong = 7.0;
+  late final List<Solid> _arenaSolids = [
+    for (final s in const [-1.0, 1.0]) ...[
+      BoxSolid(V3(middle.x + s * (half + 0.5), middle.y, 0.6), const V3(0.5, half + 1, 0.6)),
+      BoxSolid(V3(middle.x, middle.y + s * (half + 0.5), 0.6), const V3(half + 1, 0.5, 0.6)),
+    ],
+    for (final x in const [-15.0, 15.0])
+      for (final y in const [29.0, 51.0]) PoleSolid(x, y, 0.7, 1.4),
+    HillSolid(-7, 27, 2.2, _rampLong / 2, (_, y) => 1.1 * math.pow(y / _rampLong + 0.5, 1.7)),
+    HillSolid(7, 53, 2.2, _rampLong / 2, (_, y) => 1.1 * math.pow(0.5 - y / _rampLong, 1.7)),
+    BoxSolid(const V3(0, 8.6, 0.45), const V3(4, 0.6, 0.45)),
+    BoxSolid(const V3(0, 71.4, 0.45), const V3(4, 0.6, 0.45)),
+  ];
+
   static const tests = [
     'wall',
     'offset',
@@ -58,10 +89,15 @@ class CrashLot {
     return 3.6 * out * out * smoothstep((45 - y.abs()) / 9);
   });
 
-  late final List<LooseBody> props = [
-    for (var row = 0; row < 4; row++)
-      for (var i = 0; i <= row; i++) barrel(V3(46 + (i - row / 2) * 0.95, 60 + row * 0.9, 0)),
-  ];
+  late final List<LooseBody> props = arena
+      ? [
+          for (final c in const [V3(-28, 12, 0), V3(28, 68, 0), V3(-28, 68, 0), V3(28, 12, 0)])
+            for (final o in const [V3.zero, V3(0.8, 0, 0), V3(0.4, 0.7, 0)]) barrel(c + o),
+        ]
+      : [
+          for (var row = 0; row < 4; row++)
+            for (var i = 0; i <= row; i++) barrel(V3(46 + (i - row / 2) * 0.95, 60 + row * 0.9, 0)),
+        ];
 
   static LooseBody barrel(V3 foot) {
     const radius = 0.29, tall = 0.88;
@@ -75,7 +111,8 @@ class CrashLot {
       ..sleep();
   }
 
-  late final List<Solid> solids = [
+  late final List<Solid> solids = arena ? _arenaSolids : _lotSolids;
+  late final List<Solid> _lotSolids = [
     wall,
     block,
     angled,

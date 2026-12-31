@@ -27,6 +27,8 @@ may not load its models.
 
 - **Computer**: W A S D or a gamepad drives, the mouse turns the camera and the wheel zooms. The menu lists all keys and gamepad buttons, and the whole demo can be run from a gamepad.
 - **Phone or tablet**: steering pad and pedals on the screen, one finger turns the camera, two fingers zoom.
+- **Two players**: the start menu has a demolition derby, a star hunt and a co-op team run in a walled arena with ramps,
+  mines, TNT, oil, boosts and shields, on a split screen or one shared screen. Two gamepads, or W A S D and the arrow keys.
 - **Crashes and stunts** in the menu run at the speed on the slider: walls, posts, other cars, a jump over a parked car, a
   corkscrew that turns the car over once, bumps, barrels and a half pipe.
 - **The link button** copies an address that replays exactly what just happened. That is the best way to report a crash
